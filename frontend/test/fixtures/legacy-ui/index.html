@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>直播助理 · 网页控制台</title>
+  <!--ASSISTANT_TOKEN-->
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Web Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">直播助理 <span class="version-tag" id="appVersion">0.5.2</span></div>
+          <div class="brand-sub">网页端控制台</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu" aria-label="主导航">
+        <div class="nav-group-label">直播流程</div>
+        <button class="nav-item active" data-tab="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          <span>开播工作台</span>
+        </button>
+        <button class="nav-item" data-tab="product">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+          <span>商品与播报</span>
+        </button>
+        <button class="nav-item" data-tab="screen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+          <span>读屏与回复</span>
+        </button>
+
+        <div class="nav-group-label">声音与智能</div>
+        <button class="nav-item" data-tab="voice">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>语音与音色</span>
+        </button>
+        <button class="nav-item" data-tab="ai">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+          <span>AI 模型与试用</span>
+        </button>
+
+        <div class="nav-group-label">运行监控</div>
+        <button class="nav-item" data-tab="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
+          <span>运行日志</span>
+          <span class="nav-badge" id="navErrorBadge" hidden>0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-dock">
+        <div class="dock-section-title">当前标定与状态</div>
+        <div class="dock-status-list">
+          <div class="dock-row">
+            <span>评论框选</span>
+            <span class="pill-mini" id="dockRegionPill">待框选</span>
+          </div>
+          <div class="dock-row">
+            <span>输入定位</span>
+            <span class="pill-mini" id="dockTargetPill">待记录</span>
+          </div>
+          <div class="dock-row">
+            <span>播报音色</span>
+            <span class="pill-mini" id="dockVoicePill">系统音色</span>
+          </div>
+        </div>
+        <div class="dock-live-lines">
+          <div class="dock-line" id="dockBroadcastState">播报：待机</div>
+          <div class="dock-line" id="dockCommentState">评论：待机</div>
+        </div>
+        <div class="dock-actions">
+          <button class="btn btn-ghost btn-sm" id="btnOpenData" type="button">打开数据目录</button>
+          <button class="btn btn-ghost btn-sm danger-text" id="btnShutdown" type="button">退出软件</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Sticky Top Control Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="status-pill" id="globalStatusPill">
+          <span class="status-dot" id="globalStatusDot"></span>
+          <span id="globalStatusText">待机中</span>
+        </div>
+        <span class="mode-summary-tag" id="modeSummaryTag">仅发送文字</span>
+        <span class="unsaved-badge" id="unsavedBadge" hidden>有未保存修改</span>
+      </div>
+
+      <div class="topbar-switches" aria-label="运行开关">
+        <label class="switch-chip" title="自动向直播间评论输入框发送文字回复">
+          <input type="checkbox" id="swTextReplies" />
+          <span class="switch-track"></span>
+          <span class="switch-label">实际发送文字</span>
+        </label>
+        <label class="switch-chip" title="按行循环朗读商品讲解稿">
+          <input type="checkbox" id="swBroadcast" />
+          <span class="switch-track"></span>
+          <span class="switch-label">循环语音播报</span>
+        </label>
+        <label class="switch-chip" title="用语音朗读评论回复内容">
+          <input type="checkbox" id="swReplyAudio" />
+          <span class="switch-track"></span>
+          <span class="switch-label">评论语音回复</span>
+        </label>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="btn btn-outline" id="btnProbe" type="button">环境检查</button>
+        <button class="btn btn-outline" id="btnSave" type="button">保存配置</button>
+        <button class="btn btn-primary" id="btnStart" type="button">开始运行</button>
+        <button class="btn btn-danger" id="btnStop" type="button">停止 · F8</button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Workspace -->
+    <main class="main-content">
+      <!-- TAB 1: Overview / 开播工作台 -->
+      <section class="tab-panel active" id="tab-overview">
+        <div class="page-head">
+          <div>
+            <h1>开播工作台</h1>
+            <p class="page-desc">选择开播方式、核对标定与准备项，随时掌控评论识别与语音播报状态。</p>
+          </div>
+          <div class="page-head-meta">
+            <span class="kbd-hint">全局快捷键 <kbd>F8</kbd> 可随时紧急停止</span>
+          </div>
+        </div>
+
+        <!-- Mode & Room Connection -->
+        <div class="grid-12">
+          <div class="card col-6">
+            <div class="card-header">
+              <h2>1. 开播设备模式</h2>
+              <span class="badge badge-neutral" id="workModeBadge">平板开播</span>
+            </div>
+            <div class="mode-cards">
+              <label class="mode-card" id="modeCardTablet">
+                <input type="radio" name="work_mode" value="tablet" />
+                <div class="mode-card-body">
+                  <div class="mode-card-title">平板开播 / 电脑看评收音</div>
+                  <div class="mode-card-desc">平板负责画面与推流，电脑静音进入直播间读评、播报或发文字，电脑音箱外放由平板麦克风收音。</div>
+                </div>
+              </label>
+              <label class="mode-card" id="modeCardDesktop">
+                <input type="radio" name="work_mode" value="desktop" />
+                <div class="mode-card-body">
+                  <div class="mode-card-title">电脑直播伴侣 / OBS</div>
+                  <div class="mode-card-desc">电脑直接开播推流，同机读取直播伴侣或浏览器评论区，由系统音频输出播报声音。</div>
+                </div>
+              </label>
+            </div>
+            <p class="hint-line">切换设备模式不会改动顶部三个输出开关；修改设置后需停止并重新启动生效。</p>
+          </div>
+
+          <div class="card col-6">
+            <div class="card-header">
+              <h2>2. 直播间快捷入口与收音测试</h2>
+            </div>
+            <div class="form-group">
+              <label for="inpRoomUrl">直播间链接 / 分享文字 / 数字房间号</label>
+              <div class="input-with-action">
+                <input type="text" id="inpRoomUrl" placeholder="粘贴抖音分享文字、https://live.douyin.com/... 或数字房间号" />
+                <button class="btn btn-primary-soft" id="btnOpenRoom" type="button">在电脑打开</button>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-outline" id="btnTestTabletAudio" type="button">测试音箱与平板收音</button>
+              <button class="btn btn-ghost" data-jump="screen" type="button">前往框选评论区 →</button>
+            </div>
+            <div class="callout callout-info">
+              <strong>防回声提醒：</strong>平板开播时，请将电脑端直播间播放器<strong>静音</strong>，同时保持 Windows 系统音箱开启，避免声音回传形成回声。
+            </div>
+          </div>
+        </div>
+
+        <!-- Readiness Checklist -->
+        <div class="card">
+          <div class="card-header">
+            <h2>开播前就绪检查</h2>
+            <span class="hint-inline">每次启动或移动直播间窗口后，需重新框选评论区域</span>
+          </div>
+          <div class="readiness-grid">
+            <div class="ready-item" id="readyProduct">
+              <div class="ready-top">
+                <span class="ready-step">STEP 1</span>
+                <span class="badge badge-success" id="readyProductBadge">已填写</span>
+              </div>
+              <div class="ready-title">商品与播报稿</div>
+              <div class="ready-meta" id="readyProductMeta">-</div>
+              <div class="ready-actions">
+                <button class="btn btn-ghost btn-sm" data-jump="product" type="button">编辑商品资料</button>
+              </div>
+            </div>
+
+            <div class="ready-item" id="readyRegion">
+              <div class="ready-top">
+                <span class="ready-step">STEP 2</span>
+                <span class="badge badge-warning" id="readyRegionBadge">待框选</span>
+              </div>
+              <div class="ready-title">评论列表框选</div>
+              <div class="ready-meta" id="readyRegionMeta">尚未框选</div>
+              <div class="ready-actions">
+                <button class="btn btn-primary-soft btn-sm" data-select="region" type="button">立即框选</button>
+                <button class="btn btn-ghost btn-sm" data-select="region" data-delay="3" type="button">延时3秒</button>
+                <button class="btn btn-ghost btn-sm" id="btnQuickOcr" type="button">识别一次</button>
+              </div>
+            </div>
+
+            <div class="ready-item" id="readyTarget">
+              <div class="ready-top">
+                <span class="ready-step">STEP 3</span>
+                <span class="badge badge-neutral" id="readyTargetBadge">待标定</span>
+              </div>
+              <div class="ready-title">输入框与发送定位</div>
+              <div class="ready-meta" id="readyTargetMeta">尚未记录</div>
+              <div class="ready-actions">
+                <button class="btn btn-outline btn-sm" data-select="target" type="button">记录输入框</button>
+                <button class="btn btn-ghost btn-sm" data-select="target" data-delay="3" type="button">延时3秒</button>
+              </div>
+            </div>
+
+            <div class="ready-item" id="readyVoiceAi">
+              <div class="ready-top">
+                <span class="ready-step">STEP 4</span>
+                <span class="badge badge-success" id="readyVoiceBadge">已就绪</span>
+              </div>
+              <div class="ready-title">音色与问答引擎</div>
+              <div class="ready-meta" id="readyVoiceMeta">-</div>
+              <div class="ready-actions">
+                <button class="btn btn-ghost btn-sm" data-jump="voice" type="button">音色设置</button>
+                <button class="btn btn-ghost btn-sm" data-jump="ai" type="button">AI 模型</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Monitor Dual Panel -->
+        <div class="grid-12">
+          <div class="card col-7">
+            <div class="card-header">
+              <h2>实时动态与计数</h2>
+              <button class="btn btn-ghost btn-sm" data-jump="logs" type="button">查看完整日志 →</button>
+            </div>
+            <div class="kpi-strip">
+              <div class="kpi-chip"><span>新评论</span><strong id="ovCountComment">0</strong></div>
+              <div class="kpi-chip"><span>回复预览</span><strong id="ovCountPreview">0</strong></div>
+              <div class="kpi-chip"><span>语音回复</span><strong id="ovCountSpoken">0</strong></div>
+              <div class="kpi-chip"><span>尝试发送</span><strong id="ovCountSubmitted">0</strong></div>
+              <div class="kpi-chip"><span>列表确认</span><strong id="ovCountDelivered">0</strong></div>
+              <div class="kpi-chip"><span>播报段落</span><strong id="ovCountSpeech">0</strong></div>
+            </div>
+            <div class="mini-log-list" id="overviewLogFeed">
+              <div class="empty-state">暂无运行事件，点击顶部“开始运行”或执行测试。</div>
+            </div>
+          </div>
+
+          <div class="card col-5">
+            <div class="card-header">
+              <h2>最新评论识别</h2>
+              <span class="badge badge-neutral" id="ovOcrCountBadge">0 条</span>
+            </div>
+            <div class="status-line" id="ovOcrStatus">尚未识别评论。</div>
+            <div class="parsed-comments-box" id="overviewCommentsList">
+              <div class="empty-state">框选评论区域后点击“识别一次”，或启动运行查看实时抓取到的观众提问。</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Beginner Guide -->
+        <details class="card guide-accordion">
+          <summary class="guide-summary">
+            <span>查看平板开播与联调 6 步操作指南</span>
+            <span class="badge badge-neutral">点击展开 / 收起</span>
+          </summary>
+          <div class="guide-body">
+            <ol class="guide-steps">
+              <li>用平板正常开播，镜头对准需要展示的商品画面。</li>
+              <li>在电脑打开自己的直播间并手动登录进入，展开评论列表并保持窗口可见（不要最小化或被其他窗口遮挡）。</li>
+              <li>将电脑端直播间播放器<strong>静音</strong>（不要关闭电脑系统音箱），避免直播声音回传形成回声。</li>
+              <li>将电脑音箱放置在平板麦克风可清晰收音的位置，点击上方“测试音箱与平板收音”确认收音效果。</li>
+              <li>框选电脑屏幕上的观众评论列表，点击“识别一次”核对识别效果；填写主播和电脑观看账号昵称以过滤自己的消息。</li>
+              <li>若需在评论区自动发文字，记录电脑观看端评论输入框并勾选“实际发送文字”；若仅需语音回复或预览，可跳过输入框记录。</li>
+            </ol>
+            <p class="hint-line">注意：更换开播设备不能保证避免平台封禁，请遵守平台规范并按要求使用适用的 AI 内容标识。</p>
+          </div>
+        </details>
+      </section>
+
+      <!-- TAB 2: Product & Broadcast / 商品与播报 -->
+      <section class="tab-panel" id="tab-product">
+        <div class="page-head">
+          <div>
+            <h1>商品资料与讲解稿</h1>
+            <p class="page-desc">助理会严格基于此处录入的商品信息回答观众问题，不编造未录入的价格、材质或承诺。</p>
+          </div>
+          <div class="page-head-meta">
+            <button class="btn btn-outline" id="btnSaveProduct" type="button">保存商品资料</button>
+          </div>
+        </div>
+
+        <div class="grid-12">
+          <div class="col-7 stack-col">
+            <div class="card">
+              <div class="card-header">
+                <h2>商品基础档案</h2>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-group">
+                  <label for="inpProdName">商品名称 <span class="req">*</span></label>
+                  <input type="text" id="inpProdName" placeholder="例如：洁柔 Face 艺术油画抽纸" />
+                </div>
+                <div class="form-group">
+                  <label for="inpProdPrice">直播售价 <span class="req">*</span></label>
+                  <input type="text" id="inpProdPrice" placeholder="例如：5元/包" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="inpProdSpec">规格说明</label>
+                <textarea id="inpProdSpec" rows="2" placeholder="例如：4层，80抽/包，购买前请核对商品详情。"></textarea>
+              </div>
+              <div class="form-group">
+                <label for="inpProdMaterial">材质 / 适用范围</label>
+                <input type="text" id="inpProdMaterial" placeholder="未核实可留空，软件不会自动编造" />
+              </div>
+              <div class="form-group">
+                <label for="inpProdShipping">发货与运费</label>
+                <textarea id="inpProdShipping" rows="2" placeholder="例如：运费及发货时间请查看商品详情页及结算页"></textarea>
+              </div>
+              <div class="form-group">
+                <label for="inpProdAftersales">售后说明</label>
+                <textarea id="inpProdAftersales" rows="3" placeholder="填写退换货与售后引导说明"></textarea>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>常见问答规则（关键词匹配）</h2>
+                <div class="btn-row">
+                  <button class="btn btn-ghost btn-sm" id="btnToggleFaqMode" type="button">切换纯文本模式</button>
+                  <button class="btn btn-primary-soft btn-sm" id="btnAddFaqRow" type="button">+ 添加问答</button>
+                </div>
+              </div>
+              <p class="hint-line">内置价格/规格/售后/运费关键词优先匹配，其余问题按下列自定义关键词匹配，未命中再请求 AI 模型。</p>
+              <div id="faqVisualEditor" class="faq-rows"></div>
+              <div id="faqRawEditor" hidden>
+                <textarea id="inpProdFaqRaw" rows="5" placeholder="每行一条，格式：关键词|回复内容"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-5 stack-col">
+            <div class="card">
+              <div class="card-header">
+                <h2>循环语音播报稿</h2>
+                <span class="badge badge-info" id="segmentCountBadge">0 段</span>
+              </div>
+              <div class="form-group">
+                <label for="inpProdPoints">每行一段，末段播完后自动从第一段循环 <span class="req">*</span></label>
+                <textarea id="inpProdPoints" rows="7" placeholder="每行填写一段播报词…"></textarea>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary-soft" id="btnTrySpeech" type="button">试听第一段</button>
+                <span class="hint-inline">使用当前选定的系统音色或克隆音色朗读</span>
+              </div>
+              <div class="segment-preview-list" id="segmentPreviewList"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>话术即时测试</h2>
+              </div>
+              <div class="form-group">
+                <label for="inpQuickTestQ">模拟观众提问，验证当前商品资料回复效果</label>
+                <div class="input-with-action">
+                  <input type="text" id="inpQuickTestQ" value="这款纸多少钱一包？" placeholder="输入观众可能问的问题…" />
+                  <button class="btn btn-outline" id="btnQuickTestQ" type="button">生成预览</button>
+                </div>
+              </div>
+              <div class="answer-preview-box" id="quickTestAnswerBox">
+                <span class="hint-inline">点击“生成预览”测试本地规则与模型回答。</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Screen & Reply / 读屏与回复 -->
+      <section class="tab-panel" id="tab-screen">
+        <div class="page-head">
+          <div>
+            <h1>读屏标定与回复规则</h1>
+            <p class="page-desc">框选直播间评论列表并核对 OCR 识别原文；如需自动发送文字，再标定评论输入框位置。</p>
+          </div>
+        </div>
+
+        <div class="grid-12">
+          <div class="card col-6">
+            <div class="card-header">
+              <h2>1. 评论区域框选（OCR 读屏）</h2>
+              <span class="badge badge-neutral" id="screenRegionBadge">未框选</span>
+            </div>
+            <p class="hint-line">请保持电脑端直播间或直播伴侣评论列表完整可见，只框住观众评论区，避开 CPU/码率状态栏与输入栏。</p>
+            <div class="coord-box" id="screenRegionText">尚未框选</div>
+            <div class="btn-row">
+              <button class="btn btn-primary" data-select="region" type="button">框选评论区域</button>
+              <button class="btn btn-outline" data-select="region" data-delay="3" type="button">延时 3 秒框选</button>
+              <button class="btn btn-primary-soft" id="btnTryOcr" type="button">识别一次</button>
+              <button class="btn btn-ghost btn-sm" id="btnClearRegion" type="button">清除</button>
+            </div>
+            <div class="status-banner" id="screenOcrStatus">请先进入电脑直播间，再框选评论列表；每次打开软件需重新框选。</div>
+          </div>
+
+          <div class="card col-6">
+            <div class="card-header">
+              <h2>2. 自动发文字定位（仅发送文字时需要）</h2>
+              <span class="badge badge-neutral" id="screenTargetBadge">未记录</span>
+            </div>
+            <p class="hint-line">仅使用语音回复或只看预览时可跳过。回车无效的页面请额外记录发送按钮；发送前会自动核实草稿内容。</p>
+            <div class="coord-box" id="screenTargetText">尚未记录（每次打开需重新记录）</div>
+            <div class="btn-row">
+              <button class="btn btn-outline" data-select="target" type="button">记录评论输入框</button>
+              <button class="btn btn-outline" data-select="target" data-delay="3" type="button">延时 3 秒记录</button>
+              <button class="btn btn-outline" data-select="send_button" type="button">记录发送按钮（可选）</button>
+              <button class="btn btn-ghost btn-sm" id="btnClearTarget" type="button">清除</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>OCR 识别结果核对</h2>
+            <span class="hint-inline">自动放大小字，支持冒号漏识别的英文数字昵称；只保留观众提问</span>
+          </div>
+          <div class="grid-12">
+            <div class="col-6">
+              <div class="sub-label">可解析观众评论（将触发回复）</div>
+              <div class="parsed-comments-box tall" id="screenParsedComments">
+                <div class="empty-state">点击上方“识别一次”查看解析结果。</div>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="sub-label">OCR 识别原文</div>
+              <pre class="ocr-raw-box" id="screenOcrRaw">（暂无识别原文）</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>3. 过滤账号与频率策略</h2>
+          </div>
+          <div class="form-group">
+            <label for="inpOwnNames">主播 / 发送账号昵称（逗号分隔，用于过滤自己的消息及确认发文字成功）</label>
+            <input type="text" id="inpOwnNames" placeholder="例如：我的主播号, 观看小号, kkk2019, kk 019" />
+            <span class="field-help">若“OCR 识别原文”对你的昵称存在稳定误读，可把原昵称与误读写法一起用逗号隔开填入。</span>
+          </div>
+          <div class="checkbox-row">
+            <label class="checkbox-item">
+              <input type="checkbox" id="chkReplyExisting" />
+              <span>启动时也回复当前可见的问题（取消勾选则首帧仅建立去重基线）</span>
+            </label>
+            <label class="checkbox-item">
+              <input type="checkbox" id="chkReplyMention" />
+              <span>回复时 @ 提问的观众（如“@小明 5元一包”）</span>
+            </label>
+          </div>
+          <div class="form-grid-4">
+            <div class="form-group">
+              <label for="inpPollSec">识别间隔 (2~60 秒)</label>
+              <input type="number" id="inpPollSec" min="2" max="60" />
+            </div>
+            <div class="form-group">
+              <label for="inpReplySec">最短回复间隔 (5~600 秒)</label>
+              <input type="number" id="inpReplySec" min="5" max="600" />
+            </div>
+            <div class="form-group">
+              <label for="inpSpeechSec">每段播报间隔 (0~3600 秒)</label>
+              <input type="number" id="inpSpeechSec" min="0" max="3600" />
+              <span class="field-help">设为 0 表示连续播报</span>
+            </div>
+            <div class="form-group">
+              <label for="inpMaxReply">回复最大字数 (20~200 字)</label>
+              <input type="number" id="inpMaxReply" min="20" max="200" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Voice & Clone / 语音与音色 -->
+      <section class="tab-panel" id="tab-voice">
+        <div class="page-head">
+          <div>
+            <h1>语音与音色克隆</h1>
+            <p class="page-desc">选择本机 Windows 系统语音，或上传参考人声到阿里云百炼 CosyVoice 创建专属直播音色。</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>当前直播播报音色来源</h2>
+          </div>
+          <div class="mode-cards">
+            <label class="mode-card" id="voiceProviderSystem">
+              <input type="radio" name="speech_provider" value="system" />
+              <div class="mode-card-body">
+                <div class="mode-card-title">Windows 系统音色</div>
+                <div class="mode-card-desc">使用系统内置 TTS 语音（如 Microsoft Huihui Desktop），免费、低延迟、无需联网。</div>
+              </div>
+            </label>
+            <label class="mode-card" id="voiceProviderClone">
+              <input type="radio" name="speech_provider" value="cosyvoice" />
+              <div class="mode-card-body">
+                <div class="mode-card-title">克隆音色（阿里云百炼 CosyVoice）</div>
+                <div class="mode-card-desc">上传 10~20 秒清晰人声复刻音色，已合成片段自动本地缓存复用。</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="grid-12">
+          <!-- Windows System TTS -->
+          <div class="card col-5">
+            <div class="card-header">
+              <h2>Windows 系统语音设置</h2>
+              <button class="btn btn-ghost btn-sm" id="btnRefreshSysVoices" type="button">检测可用语音</button>
+            </div>
+            <div class="form-group">
+              <label for="inpSysVoice">系统语音名称</label>
+              <input type="text" id="inpSysVoice" placeholder="例如：Microsoft Huihui Desktop" />
+            </div>
+            <div class="form-group" id="detectedVoicesWrap" hidden>
+              <label for="selDetectedVoices">从环境检查结果快速选择</label>
+              <select id="selDetectedVoices"></select>
+            </div>
+            <div class="form-group">
+              <label for="inpSpeechRate">系统语速：<strong id="speechRateValue">0</strong>（-10 到 10）</label>
+              <input type="range" id="inpSpeechRate" min="-10" max="10" step="1" class="range-input" />
+            </div>
+            <button class="btn btn-outline" id="btnTestSysVoice" type="button">试听系统语音（第一段）</button>
+          </div>
+
+          <!-- Aliyun CosyVoice Clone -->
+          <div class="card col-7">
+            <div class="card-header">
+              <h2>百炼 CosyVoice 服务配置</h2>
+              <span class="badge badge-neutral" id="voiceKeyStatusBadge">未设置密钥</span>
+            </div>
+            <div class="form-group">
+              <label for="inpVoiceApiKey">百炼语音 API Key（仅加密保存于本机）</label>
+              <div class="input-with-action">
+                <input type="password" id="inpVoiceApiKey" placeholder="输入新的百炼 API Key（留空则保持当前已保存密钥）" autocomplete="off" />
+                <button class="btn btn-ghost btn-sm" id="btnClearVoiceKey" type="button">清除密钥</button>
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="inpVoiceApiBase">语音服务基础地址</label>
+                <input type="text" id="inpVoiceApiBase" />
+              </div>
+              <div class="form-group">
+                <label for="selVoiceModel">语音模型</label>
+                <select id="selVoiceModel"></select>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+            <h3 class="sub-heading">上传参考音频并创建音色</h3>
+            <div class="upload-zone" id="audioDropZone">
+              <div class="upload-zone-row">
+                <button class="btn btn-outline btn-sm" id="btnPickAudioNative" type="button">浏览本机文件</button>
+                <label class="btn btn-ghost btn-sm upload-label">
+                  <span>拖拽或选择网页上传</span>
+                  <input type="file" id="inpAudioFileUpload" accept=".wav,.mp3,.m4a" hidden />
+                </label>
+                <input type="text" id="inpRefAudioPath" class="path-input" placeholder="参考音频路径（WAV / MP3 / M4A，≤10MB）" />
+              </div>
+              <div class="hint-line" id="sampleInfoText">支持 WAV / MP3 / M4A，≤10 MB；建议 10～20 秒，最长 60 秒，无背景音乐。</div>
+            </div>
+
+            <div class="inline-action-bar">
+              <div class="form-group inline-grow">
+                <label for="inpCloneName">新音色名称</label>
+                <input type="text" id="inpCloneName" value="我的直播音色" maxlength="40" />
+              </div>
+              <button class="btn btn-primary" id="btnCreateClone" type="button">上传并创建音色</button>
+              <button class="btn btn-outline" id="btnSyncVoices" type="button">同步已有音色</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Saved Voice Profiles Table -->
+        <div class="card">
+          <div class="card-header">
+            <h2>已保存的克隆音色列表</h2>
+            <div class="btn-row">
+              <button class="btn btn-ghost btn-sm" id="btnRefreshClone" type="button">刷新选中音色状态</button>
+            </div>
+          </div>
+          <div class="status-banner" id="cloneStateText">尚未创建或选择音色。</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width:54px;">选择</th>
+                  <th>音色名称</th>
+                  <th>绑定模型</th>
+                  <th>Voice ID</th>
+                  <th>审核状态</th>
+                </tr>
+              </thead>
+              <tbody id="voiceProfilesBody">
+                <tr><td colspan="5" class="empty-cell">暂无克隆音色，可在上方创建或同步账号已有音色。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="voice-footer-bar">
+            <div class="form-group inline-fixed">
+              <label for="inpCloneSpeed">克隆语速 (0.5 ~ 2.0)</label>
+              <input type="number" id="inpCloneSpeed" min="0.5" max="2" step="0.1" />
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-outline" id="btnTryCloneSpeech" type="button">试听克隆音色</button>
+              <button class="btn btn-primary" id="btnUseCloneVoice" type="button">设为直播播报音色</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: AI Model & Lab / AI 模型与试用 -->
+      <section class="tab-panel" id="tab-ai">
+        <div class="page-head">
+          <div>
+            <h1>AI 模型接口与问答试用</h1>
+            <p class="page-desc">常见价格、规格、运费和售后问题优先由商品资料回答；其余问题可交由兼容 Chat Completions 的模型回答。</p>
+          </div>
+        </div>
+
+        <div class="grid-12">
+          <div class="card col-6">
+            <div class="card-header">
+              <h2>模型接口配置</h2>
+              <span class="badge badge-neutral" id="aiKeyStatusBadge">未设置密钥</span>
+            </div>
+            <div class="preset-row">
+              <span class="hint-inline">快速填入：</span>
+              <button class="chip-btn" id="presetDeepseek" type="button">DeepSeek 官方</button>
+              <button class="chip-btn" id="presetLocal" type="button">本机模型 (localhost:1234)</button>
+              <button class="chip-btn" id="presetClearAi" type="button">清空（仅用本地资料）</button>
+            </div>
+            <div class="form-group">
+              <label for="inpBaseUrl">API 基础地址</label>
+              <input type="text" id="inpBaseUrl" placeholder="例如：https://api.deepseek.com 或 http://localhost:1234/v1" />
+              <span class="field-help">远程地址须使用 HTTPS，本机模型允许 HTTP；软件会自动补全 /chat/completions。</span>
+            </div>
+            <div class="form-group">
+              <label for="inpModelName">模型名称</label>
+              <input type="text" id="inpModelName" placeholder="例如：deepseek-chat" />
+            </div>
+            <div class="form-group">
+              <label for="inpApiKey">API Key（使用 Windows 账户 DPAPI 加密保存）</label>
+              <div class="input-with-action">
+                <input type="password" id="inpApiKey" placeholder="输入新的模型 API Key（留空则保持当前已保存密钥）" autocomplete="off" />
+                <button class="btn btn-ghost btn-sm" id="btnClearApiKey" type="button">清除密钥</button>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary-soft" id="btnTryModel" type="button">测试模型连接</button>
+            </div>
+          </div>
+
+          <div class="card col-6">
+            <div class="card-header">
+              <h2>离线问答实验室（仅生成预览，不发送）</h2>
+            </div>
+            <div class="preset-row">
+              <span class="hint-inline">常见提问示例：</span>
+              <button class="chip-btn sample-q" data-q="这款纸多少钱一包？" type="button">多少钱</button>
+              <button class="chip-btn sample-q" data-q="一包多少抽几层？" type="button">规格抽数</button>
+              <button class="chip-btn sample-q" data-q="支持七天无理由退货吗？" type="button">售后退货</button>
+              <button class="chip-btn sample-q" data-q="发什么快递包邮吗？" type="button">物流运费</button>
+              <button class="chip-btn sample-q" data-q="你是真人还是AI？" type="button">身份提问</button>
+            </div>
+            <div class="form-group">
+              <label for="inpLabQuestion">输入测试评论</label>
+              <div class="input-with-action">
+                <input type="text" id="inpLabQuestion" value="这款纸多少钱一包？" placeholder="输入观众评论内容…" />
+                <button class="btn btn-primary" id="btnPreviewQuestion" type="button">生成回复预览</button>
+              </div>
+            </div>
+            <div class="lab-result-card" id="labResultCard">
+              <div class="lab-result-head">
+                <span>回复预览结果</span>
+                <span class="badge badge-neutral" id="labSourceBadge">等待测试</span>
+              </div>
+              <div class="lab-result-body" id="labAnswerText">输入问题并点击“生成回复预览”，可验证本地商品资料与 AI 模型是否能正常回答。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: Logs / 运行日志 -->
+      <section class="tab-panel" id="tab-logs">
+        <div class="page-head">
+          <div>
+            <h1>运行日志与实时监控</h1>
+            <p class="page-desc">区分回复预览、语音已播放、已尝试发送与列表已确认；仅“列表已确认”表示在评论区找到了匹配回复。</p>
+          </div>
+          <div class="page-head-meta">
+            <button class="btn btn-outline btn-sm" id="btnExportLogs" type="button">导出日志 (.txt)</button>
+            <button class="btn btn-ghost btn-sm" id="btnClearLogs" type="button">清空显示</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid-6">
+          <div class="kpi-card"><span>新评论</span><strong id="logCountComment">0</strong></div>
+          <div class="kpi-card"><span>回复预览</span><strong id="logCountPreview">0</strong></div>
+          <div class="kpi-card"><span>语音回复</span><strong id="logCountSpoken">0</strong></div>
+          <div class="kpi-card"><span>尝试发送</span><strong id="logCountSubmitted">0</strong></div>
+          <div class="kpi-card success"><span>列表确认</span><strong id="logCountDelivered">0</strong></div>
+          <div class="kpi-card"><span>播报段落</span><strong id="logCountSpeech">0</strong></div>
+        </div>
+
+        <div class="card log-card">
+          <div class="log-toolbar">
+            <div class="filter-pills" id="logFilterPills">
+              <button class="filter-pill active" data-filter="all" type="button">全部</button>
+              <button class="filter-pill" data-filter="comments" type="button">评论与回复</button>
+              <button class="filter-pill" data-filter="speech" type="button">语音播报</button>
+              <button class="filter-pill" data-filter="error" type="button">异常告警</button>
+            </div>
+            <div class="log-toolbar-right">
+              <input type="text" id="inpLogSearch" class="log-search" placeholder="搜索日志关键字…" />
+              <label class="checkbox-item compact">
+                <input type="checkbox" id="chkAutoScroll" checked />
+                <span>自动滚动</span>
+              </label>
+            </div>
+          </div>
+          <div class="terminal-console" id="fullLogConsole">
+            <div class="terminal-empty">等待运行日志…</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Non-blocking Web Toast Container -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

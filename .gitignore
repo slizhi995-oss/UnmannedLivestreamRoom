@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.spec
+.pytest_cache/
+artifacts/
+.build-tools/
+node_modules/
+frontend/dist/
+*.log
+.env
+.env.*
+!.env.example
+
+# Local browser sessions, audio caches and repair/design scratch files
+room-browser-profile/
+voice_audio_cache/
+prd_work/
+/scripts/inspect-runtime.mjs
+*.pem
+*.key
