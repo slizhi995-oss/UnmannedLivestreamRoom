@@ -12,8 +12,8 @@ frontend/              React、shadcn/ui、样式、页面与浏览器交互
 backend/               Node.js HTTP API、业务、任务与配置存储
   src/                 评论、播报、模型、音色、缓存和服务
   native/              系统语音、音频播放、F8 与 DPAPI 系统适配器
-  test/                Node.js 回归与 Windows 集成测试
 scripts/               开发启动及页面回归脚本
+  fixtures/            页面验证使用的模拟房间数据
 ```
 
 ## 启动
@@ -135,7 +135,7 @@ npm run test:voice-ui
 npm run test:knowledge-ui
 ```
 
-`check` 包含 TypeScript 和 Node.js 测试，覆盖评论解析、问答、去重、停止竞态、持续播报与并发采集、原生回复对象及失败跳过、外部窗口入口与同一登录会话、发送草稿与发布确认、HTTP/SSE、配置、音色模型绑定和缓存。Windows 下额外运行真实 OCR／语音环境探测和 DPAPI 往返测试；不连接真实直播间、不发送评论、不消耗真实模型额度。
+`check` 执行前端 TypeScript 类型检查。后端 `test/` 目录已移除并加入 Git 忽略规则；页面验证脚本使用 `scripts/fixtures/` 中的模拟房间数据，不连接真实直播间、不发送评论、不消耗真实模型额度。
 
 `test:ui` 使用隔离临时数据，对照历史界面并验证表单、FAQ、问答和日志导出；新增账号、连接和话术区域属于预期变化。结果位于 `artifacts/migration-ui/report.json`。缺少测试浏览器时先运行 `npx playwright install chromium`。
 

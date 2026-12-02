@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { AssistantController } from '../backend/src/controller.js'
 import { createAssistantServer } from '../backend/src/server.js'
-import { FakeRoom } from '../backend/test/fixtures/fake-room.js'
+import { FakeRoom } from './fixtures/fake-room.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'live-admin-ui-'))
 process.env.LIVE_ASSISTANT_DATA = directory

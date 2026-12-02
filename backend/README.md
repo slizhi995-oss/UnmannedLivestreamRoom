@@ -1,6 +1,6 @@
 # Node.js 后端
 
-Node.js 22.13+，使用原生 HTTP、SSE、fetch、AbortController 和 node:test。业务、网络请求、配置、队列、缓存全部由 Node.js 执行，不启动 Python。
+Node.js 22.13+，使用原生 HTTP、SSE、fetch 和 AbortController。业务、网络请求、配置、队列、缓存全部由 Node.js 执行，不启动 Python。
 
 知识库：`knowledge.js` 负责本地持久化、分段及中文 BM25 检索；`document-parser.js` 在可取消的 Worker 中解析 Word / PDF / UTF-8 Markdown；`answer.js` 统一直播、预览与测试的检索后回答流程。商家令牌保护的 POST 接口：`/api/knowledge/upload`（filename、content_base64）、`/api/knowledge/delete`（id）、`/api/knowledge/search` 和 `/api/knowledge/ask`（question）。文档列表及统计由 `/api/state` 的 `knowledge` 提供，完整正文不放入 SSE。解析失败不落库，更新串行并采用临时文件替换。知识库范围为当前本地数据目录，未实现多租户隔离。
 
@@ -22,4 +22,4 @@ Node.js 22.13+，使用原生 HTTP、SSE、fetch、AbortController 和 node:test
 - `src/room-reader.js`：评论区和输入框查找、网页变化缓冲与页面状态识别。
 - `src/server.js`：HTTP、SSE、身份校验及生产前端文件服务。
 
-在本目录运行 `npm test` 执行后端回归测试。测试使用临时目录与模拟接口；Windows 环境额外验证真实系统能力探测和 DPAPI，不向直播间发评论，也不使用真实 API Key。
+后端 `test/` 目录已移除并加入 Git 忽略规则。项目根目录的 `npm run check` 执行前端类型检查，页面验证命令见根目录 README。

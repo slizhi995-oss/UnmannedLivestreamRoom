@@ -10,7 +10,7 @@ import { wait } from '../backend/src/windows.js'
 
 const data = await mkdtemp(join(tmpdir(), 'live-room-ui-'))
 process.env.LIVE_ASSISTANT_DATA = data
-const fixture = await readFile(new URL('../backend/test/fixtures/room.html', import.meta.url), 'utf8')
+const fixture = await readFile(new URL('./fixtures/room.html', import.meta.url), 'utf8')
 const browser = await chromium.launch({ headless: true })
 let contexts = 0
 const room = new RoomBrowser({ contextFactory: async () => {

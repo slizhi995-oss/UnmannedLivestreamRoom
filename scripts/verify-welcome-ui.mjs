@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { chromium } from 'playwright'
 import { AssistantController } from '../backend/src/controller.js'
-import { FakeRoom } from '../backend/test/fixtures/fake-room.js'
+import { FakeRoom } from './fixtures/fake-room.mjs'
 import { createAssistantServer } from '../backend/src/server.js'
 
 const directory = await mkdtemp(join(tmpdir(), 'live-welcome-ui-'))

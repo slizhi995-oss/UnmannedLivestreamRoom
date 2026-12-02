@@ -21,3 +21,6 @@ prd_work/
 /scripts/inspect-runtime.mjs
 *.pem
 *.key
+
+# Backend tests are kept out of this repository
+/backend/test/
