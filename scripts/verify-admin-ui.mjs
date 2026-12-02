@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { AssistantController } from '../backend/src/controller.js'
 import { createAssistantServer } from '../backend/src/server.js'
+import { FakeRoom } from '../backend/test/fixtures/fake-room.js'
 
 const directory = await mkdtemp(join(tmpdir(), 'live-admin-ui-'))
 process.env.LIVE_ASSISTANT_DATA = directory
@@ -23,7 +24,7 @@ const modelServer = createServer(async (req, res) => {
 await new Promise(resolve => modelServer.listen(0, '127.0.0.1', resolve))
 const mockBase = `http://127.0.0.1:${modelServer.address().port}/v1`
 
-const controller = await new AssistantController({ protect: async (text, decrypt) => !text ? '' : decrypt ? Buffer.from(text, 'base64').toString('utf8') : Buffer.from(text).toString('base64') }).initialize({ hotkey: false })
+const controller = await new AssistantController({ protect: async (text, decrypt) => !text ? '' : decrypt ? Buffer.from(text, 'base64').toString('utf8') : Buffer.from(text).toString('base64') }, new FakeRoom()).initialize({ hotkey: false })
 const app = await createAssistantServer({ controller, port: 0 })
 const browser = await chromium.launch({ headless: true })
 const output = 'artifacts/admin-portal'
@@ -34,7 +35,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
   page.on('pageerror', err => errors.push(err.message))
   await page.goto(app.url)
-  await page.waitForFunction(() => document.getElementById('inpProdName')?.value)
+  await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value)
 
   // 1. Main workspace must NOT contain "AI 模型与试用" or CosyVoice key/endpoint inputs
   assert.equal(await page.locator('.nav-item[data-tab="ai"]').count(), 0)
@@ -95,10 +96,15 @@ try {
   await page.locator('#btnAdminBackToWorkspace').click()
   await page.waitForFunction(() => !document.getElementById('workspacePage').hidden)
   assert.equal(controller.settings.model, 'qwen-plus')
-  await page.locator('.nav-item[data-tab="voice"]').click()
   assert.equal(controller.state().has_voice_key, true)
   assert.equal(controller.settings.voice_model, 'cosyvoice-v3.5-plus')
+  await page.locator('.nav-item[data-tab="knowledge"]').click()
+  await page.locator('#knowledgeFiles').setInputFiles({ name: '抽纸说明.md', mimeType: 'text/markdown', buffer: Buffer.from('洁柔抽纸 5元/包 四层加厚 80抽') })
+  await page.locator('#knowledgeUpload').click()
+  await page.waitForFunction(() => document.getElementById('knowledgeUploadStatus').textContent.includes('已入库 1'))
   await page.locator('.nav-item[data-tab="product"]').click()
+  assert.equal(await page.locator('#tab-product #selWorkspaceVoice').isVisible(), true)
+  await page.locator('input[name="script_knowledge_doc"]').first().check()
   await page.locator('#inpProdPoints').fill('')
   await page.locator('#btnGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('inpProdPoints').value.includes('四层加厚'))

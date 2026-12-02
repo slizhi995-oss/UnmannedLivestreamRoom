@@ -17,33 +17,20 @@
   font-weight: 650;
   line-height: 1.5;
   letter-spacing: .025em;
-}
-
-.welcome-enter {
-  display: block;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-align: left;
-  cursor: pointer;
   text-shadow: 0 2px 24px #030b1866;
 }
 
-.welcome-enter span { display: block; white-space: nowrap; }
-.welcome-enter:focus-visible { outline: 2px solid #f8fafc; outline-offset: 16px; border-radius: 2px; }
+.welcome-title span { display: block; white-space: nowrap; }
 
 .welcome-login-card {
   width: min(360px, 100%);
   margin-top: 42px;
   padding: 10px;
-  border: 1px solid #ffffff24;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 18px;
   background: #ffffff09;
   backdrop-filter: blur(18px);
-  box-shadow: 0 16px 48px #00000026;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.72), 0 0 24px rgba(59, 130, 246, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 .welcome-login {
   width: 100%;
@@ -68,8 +55,31 @@
 .welcome-status { margin: 12px 16px 6px; font-size: 12px; line-height: 1.7; color: #cbd5e1; }
 .welcome-status[data-state="error"] { color: #fda4af; }
 .welcome-check { margin: 2px 16px 10px; padding: 4px 0; border: 0; background: none; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
-.welcome-login:focus-visible, .welcome-check:focus-visible { outline: 2px solid white; outline-offset: 4px; }
-.dock-actions { flex-wrap: wrap; }
+.welcome-login:focus-visible, .welcome-check:focus-visible, .welcome-admin-btn:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+
+.welcome-admin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(12px);
+  color: rgba(226, 232, 240, 0.82);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.welcome-admin-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #f8fafc;
+}
 
 @media (max-width: 780px) {
   .welcome-page {

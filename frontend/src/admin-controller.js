@@ -193,9 +193,9 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
     if (source === "local") {
       badge.className = "badge badge-success";
       badge.textContent = "命中本地商品资料";
-    } else if (source === "model") {
+    } else if (source === "model" || source === "knowledge") {
       badge.className = "badge badge-info";
-      badge.textContent = "AI 模型生成";
+      badge.textContent = source === "knowledge" ? "知识库辅助回答" : "AI 模型生成";
     } else if (source === "warning") {
       badge.className = "badge badge-warning";
       badge.textContent = "未通过校验";
@@ -511,7 +511,7 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
     $("welcomePage").hidden = true;
     $("workspacePage").hidden = true;
     $("adminPage").hidden = false;
-    document.title = "直播助理 · Admin 管理后台";
+    document.title = "智播助手 · Admin 管理后台";
 
     try {
       const session = await adminFetch("/api/admin/session");

@@ -9,7 +9,28 @@ try {
         try {
             if ($request.voice) { $speaker.SelectVoice([string]$request.voice) }
             $speaker.Rate = [int]$request.rate
-            $speaker.Speak([string]$request.text)
+            if (-not $request.control_path) { $speaker.Speak([string]$request.text) }
+            else {
+                $command = 'playing'
+                # A script prepared while comments are pending must start silently.
+                do {
+                    try { $next = [IO.File]::ReadAllText([string]$request.control_path); if ($next) { $command = $next } } catch {}
+                    if ($command.StartsWith('paused')) {
+                        [IO.File]::WriteAllText([string]$request.ack_path, $command)
+                        Start-Sleep -Milliseconds 25
+                    }
+                } while ($command.StartsWith('paused'))
+                $prompt = $speaker.SpeakAsync([string]$request.text)
+                $paused = $false
+                while (-not $prompt.IsCompleted) {
+                    try { $next = [IO.File]::ReadAllText([string]$request.control_path); if ($next) { $command = $next } } catch {}
+                    $shouldPause = $command.StartsWith('paused')
+                    if ($shouldPause -and -not $paused) { $speaker.Pause(); $paused = $true }
+                    elseif (-not $shouldPause -and $paused) { $speaker.Resume(); $paused = $false }
+                    [IO.File]::WriteAllText([string]$request.ack_path, $command)
+                    Start-Sleep -Milliseconds 25
+                }
+            }
         } finally { $speaker.Dispose() }
         @{ ok = $true } | ConvertTo-Json -Compress
         exit 0

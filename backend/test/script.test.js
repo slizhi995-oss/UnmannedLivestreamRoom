@@ -79,6 +79,37 @@ test('AI 话术：使用商品资料生成、空稿、持久化、错误与停�
       const loaded = await loadConfig()
       assert.equal(loaded.product.brand, ''); assert.equal(loaded.product.description, '')
     })
+    await t.test('支持选择知识库文档生成话术，并允许文档中的数字', async () => {
+      const uploaded = await controller.action('/api/knowledge/upload', {
+        filename: '保温杯说明.md',
+        content_base64: Buffer.from('# 极光保温杯\n容量500毫升，售价79元，保温12小时，316不锈钢内胆。').toString('base64'),
+      })
+      response = { segments: ['大家好，我是AI直播助理，今天推荐极光保温杯。', '容量500毫升，采用316不锈钢内胆，保温12小时，售价79元。', '欢迎在评论区提问了解详情。'] }
+      const result = await controller.action('/api/generate-script', {
+        ...body,
+        knowledge_doc_ids: [uploaded.document.id],
+      })
+      assert.equal(result.segments.length, 3)
+      assert.match(result.script, /500毫升/)
+      assert.match(result.script, /79元/)
+      const sent = JSON.parse(seen.payload.messages[1].content)
+      assert.equal(sent.documents.length, 1)
+      assert.equal(sent.documents[0].filename, '保温杯说明.md')
+      assert.equal('name' in sent, false)
+
+      controller.engine.running = true
+      try {
+        const whileRunning = await controller.action('/api/generate-script', {
+          ...body,
+          knowledge_doc_ids: [uploaded.document.id],
+        })
+        assert.equal(whileRunning.segments.length, 3)
+        assert.match(whileRunning.script, /极光保温杯/)
+        assert.equal(controller.engine.running, true)
+      } finally {
+        controller.engine.running = false
+      }
+    })
   } finally {
     release?.(); await controller.close(); model.closeAllConnections(); await new Promise(resolve => model.close(resolve))
     if (previousData === undefined) delete process.env.LIVE_ASSISTANT_DATA; else process.env.LIVE_ASSISTANT_DATA = previousData

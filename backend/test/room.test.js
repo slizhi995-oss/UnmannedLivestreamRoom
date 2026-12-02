@@ -297,7 +297,14 @@ test('房间浏览器：同账号登录、自动读评、变更监听、发言�
       assert.equal((await room.inspect()).status, 'verification')
       await room.page.evaluate(() => { document.querySelector('#captcha-panel').remove();const el=document.createElement('p');el.textContent='直播已结束';document.body.append(el) })
       assert.equal((await room.inspect()).status, 'ended')
-      await assert.rejects(room.read(), /直播已结束/)
+      assert.equal((await room.read()).ready, false)
+      await room.page.evaluate(() => {
+        [...document.querySelectorAll('p')].find(el => el.textContent === '直播已结束').remove()
+        window.addComment('恢复后的观众', '多少钱', 'after-ended')
+      })
+      const recovered = await room.read()
+      assert.equal(recovered.ready, true)
+      assert.ok(recovered.comments.some(c => c.id === 'after-ended'))
     })
     await t.test('切换账号触发身份变更，关闭窗口清空运行中的连接状态', async () => {
       let changed = 0; room.on('account-changed', () => changed++)

@@ -25,7 +25,7 @@ const errors = []
 const open = async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto(app.url); await page.waitForFunction(() => document.getElementById('inpProdName')?.value)
+  await page.goto(app.url); await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value)
   assert.equal(await page.locator('#welcomePage').isVisible(), true)
   assert.equal(await page.locator('#workspacePage').isVisible(), false)
   return page
@@ -33,30 +33,46 @@ const open = async () => {
 try {
   const page = await open()
   assert.equal(logins, 0)
+  assert.equal(await page.locator('#btnWelcomeSkip').count(), 0)
+  await page.locator('#welcomeTitle').click()
+  assert.equal(await page.locator('#welcomePage').isVisible(), true)
+  assert.equal(await page.locator('#workspacePage').isVisible(), false)
+  assert.equal(await page.locator('#btnWelcomeAdmin').isVisible(), true)
+  const loginBox = await page.locator('#btnWelcomeLogin').boundingBox()
+  const adminBox = await page.locator('#btnWelcomeAdmin').boundingBox()
+  assert.equal(adminBox.width < loginBox.width && adminBox.height < loginBox.height, true)
   await page.screenshot({ path: `${output}/desktop.png`, animations: 'disabled' })
   for (const width of [390, 768]) {
     await page.setViewportSize({ width, height: 900 })
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     assert.equal(await page.locator('#btnWelcomeLogin').isVisible(), true)
-    assert.equal(await page.locator('#btnWelcomeSkip').isVisible(), true)
+    assert.equal(await page.locator('#btnWelcomeAdmin').isVisible(), true)
     await page.screenshot({ path: `${output}/${width}.png`, fullPage: true, animations: 'disabled' })
   }
   await page.setViewportSize({ width: 1440, height: 960 })
-  await page.locator('#btnWelcomeSkip').click()
-  assert.equal(logins, 0)
-  assert.equal(await page.locator('#workspacePage').isVisible(), true)
+
+  // Small Admin login button on welcome page opens Admin login view and back returns to welcome page.
+  await page.locator('#btnWelcomeAdmin').click()
+  await page.waitForFunction(() => !document.getElementById('adminPage').hidden && !document.getElementById('adminLoginView').hidden)
   assert.equal(await page.locator('#welcomePage').isVisible(), false)
-  assert.equal(controller.state().room.account.logged_in, false)
-  await page.locator('.nav-item[data-tab="product"]').click()
-  await page.locator('#inpProdName').fill('跳过后编辑的商品')
-  await page.locator('#btnSidebarLogin').click()
-  await page.waitForFunction(() => !document.getElementById('btnSidebarLogin').disabled)
-  if (await page.locator('#btnCloseLoginView').isVisible()) await page.locator('#btnCloseLoginView').click()
+  await page.locator('#btnAdminLoginBack').click()
+  await page.waitForFunction(() => !document.getElementById('welcomePage').hidden && document.getElementById('adminPage').hidden)
+
+  // Must log in before entering workspace; verified SSE identity opens workspace and shows account in sidebar.
+  await page.locator('#btnWelcomeLogin').click()
+  await page.waitForFunction(() => !document.getElementById('btnWelcomeCheckLogin').hidden)
   assert.equal(logins, 1)
+  assert.equal(await page.locator('#welcomePage').isVisible(), true)
+  assert.equal(await page.locator('#workspacePage').isVisible(), false)
   loggedIn()
-  await page.waitForFunction(() => document.getElementById('btnSidebarLogin').textContent === '抖音账号已登录')
-  assert.equal(await page.locator('#inpProdName').inputValue(), '跳过后编辑的商品')
-  assert.equal(await page.locator('#tab-product').isVisible(), true)
+  await page.waitForFunction(() => !document.getElementById('workspacePage').hidden)
+  assert.equal(await page.locator('#welcomePage').isVisible(), false)
+  assert.equal(await page.locator('#btnSidebarLogin, #btnOpenData, #btnShutdown').count(), 0)
+  assert.equal(await page.locator('#sidebarAccountDock').isVisible(), true)
+  assert.equal(await page.locator('#sidebarAccountNickname').textContent(), '首页测试账号')
+  assert.equal(await page.locator('#sidebarAccountStatusText').textContent(), '已登录')
+  assert.match(await page.locator('#sidebarAccountMeta').textContent(), /test123/)
+  await page.screenshot({ path: `${output}/workspace-account-dock.png`, animations: 'disabled' })
 
   // A fresh entry always shows the hero; an already verified account can continue.
   await page.reload(); await page.waitForFunction(() => document.getElementById('welcomeLoginLabel').textContent === '继续进入工作台')
@@ -64,17 +80,11 @@ try {
   await page.locator('#btnWelcomeLogin').click()
   assert.equal(await page.locator('#workspacePage').isVisible(), true)
   assert.equal(logins, 1)
+  assert.equal(await page.locator('#sidebarAccountNickname').textContent(), '首页测试账号')
 
-  // First-time sign-in waits on the hero, then a verified SSE identity opens the workspace.
+  // Session expiration while inside workspace returns to login page.
   loggedOut()
-  const loginPage = await open()
-  await loginPage.locator('#btnWelcomeLogin').click()
-  await loginPage.waitForFunction(() => !document.getElementById('btnWelcomeCheckLogin').hidden)
-  if (await loginPage.locator('#btnCloseLoginView').isVisible()) await loginPage.locator('#btnCloseLoginView').click()
-  assert.equal(await loginPage.locator('#welcomePage').isVisible(), true)
-  loggedIn()
-  await loginPage.waitForFunction(() => !document.getElementById('workspacePage').hidden)
-  assert.equal(await loginPage.locator('#welcomePage').isVisible(), false)
+  await page.waitForFunction(() => !document.getElementById('welcomePage').hidden && document.getElementById('workspacePage').hidden)
 
   // Manual account detection supports sites whose login state arrives late.
   loggedOut(); verifyOnCheck = true
@@ -84,36 +94,19 @@ try {
   if (await checkPage.locator('#btnCloseLoginView').isVisible()) await checkPage.locator('#btnCloseLoginView').click()
   await checkPage.locator('#btnWelcomeCheckLogin').click()
   await checkPage.waitForFunction(() => !document.getElementById('workspacePage').hidden)
+  assert.equal(await checkPage.locator('#sidebarAccountNickname').textContent(), '首页测试账号')
   verifyOnCheck = false
 
-  // Skipping while the login window is still waiting must also preserve the current page.
-  loggedOut()
-  const skippedLogin = await open()
-  await skippedLogin.locator('#btnWelcomeLogin').click()
-  await skippedLogin.waitForFunction(() => !document.getElementById('btnWelcomeCheckLogin').hidden)
-  if (await skippedLogin.locator('#btnCloseLoginView').isVisible()) await skippedLogin.locator('#btnCloseLoginView').click()
-  await skippedLogin.locator('#btnWelcomeSkip').click()
-  await skippedLogin.locator('.nav-item[data-tab="product"]').click()
-  await skippedLogin.locator('#inpProdName').fill('等待登录时继续编辑')
-  loggedIn()
-  await skippedLogin.waitForFunction(() => document.getElementById('btnSidebarLogin').textContent === '抖音账号已登录')
-  assert.equal(await skippedLogin.locator('#tab-product').isVisible(), true)
-  assert.equal(await skippedLogin.locator('#inpProdName').inputValue(), '等待登录时继续编辑')
-  await skippedLogin.setViewportSize({ width: 390, height: 900 })
-  await skippedLogin.evaluate(() => document.querySelector('.nav-item[data-tab="overview"]').click())
-  assert.equal(await skippedLogin.locator('#btnDouyinLogin').isVisible(), true)
-
-  // Failed/cancelled login leaves an explicit skip route and never invents authentication.
+  // Failed/cancelled login stays on login page with no skip route.
   loggedOut(); failLogin = true
   const errorPage = await open()
   await errorPage.locator('#btnWelcomeLogin').click()
   await errorPage.waitForFunction(() => document.getElementById('welcomeAuthStatus').dataset.state === 'error')
   assert.equal(await errorPage.locator('#welcomePage').isVisible(), true)
+  assert.equal(await errorPage.locator('#workspacePage').isVisible(), false)
   assert.equal(controller.state().room.account.logged_in, false)
-  await errorPage.locator('#btnWelcomeSkip').click()
-  assert.equal(await errorPage.locator('#workspacePage').isVisible(), true)
   assert.deepEqual(errors, [])
-  const report = { heroIsFirstPage: 'passed', skipWithoutLogin: 'passed', loginLaterPreservesEdits: 'passed', skipDuringLoginPreservesPage: 'passed', mobileLoginEntry: 'passed', verifiedLoginEntersWorkspace: 'passed', existingAccountContinue: 'passed', manualAccountCheck: 'passed', failedLoginCanSkip: 'passed', responsiveWidths: [390, 768, 1440], errors }
+  const report = { heroIsFirstPage: 'passed', loginRequiredBeforeEntry: 'passed', oldDockButtonsRemoved: 'passed', sidebarAccountDisplayed: 'passed', mobileLoginEntry: 'passed', verifiedLoginEntersWorkspace: 'passed', existingAccountContinue: 'passed', sessionExpiryReturnsToLogin: 'passed', manualAccountCheck: 'passed', failedLoginStaysOnLogin: 'passed', responsiveWidths: [390, 768, 1440], errors }
   await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report, null, 2))
 } finally { await browser.close(); await app.close(); await rm(directory, { recursive: true, force: true }) }

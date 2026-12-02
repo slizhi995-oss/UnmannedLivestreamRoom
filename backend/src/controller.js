@@ -11,6 +11,8 @@ import { RoomBrowser } from './room-browser.js'
 import { findPresetVoice } from './cosyvoice-voices.js'
 import { CosyVoiceClient, MODELS, SpeechService, inspectSample, validateApiBase, validateSpeechSettings } from './speech.js'
 import { dataDir, loadConfig, saveConfig } from './storage.js'
+import { KnowledgeBase } from './knowledge.js'
+import { answerQuestion } from './answer.js'
 
 const hashPassword = (password, salt = randomBytes(16).toString('hex')) => ({
   salt,
@@ -26,7 +28,7 @@ const keyHint = key => key.length >= 4 ? '••••' + key.slice(-4) : key ? 
 
 const labels = { log: '信息', error: '异常', comment: '新评论', preview: '回复预览', submitted: '已尝试发送', delivered: '列表已确认', speech: '播报', spoken_reply: '语音已播放' }
 const stringKeys = ['work_mode', 'room_url', 'voice', 'base_url', 'model', 'ai_provider', 'ocr_language', 'speech_provider', 'voice_api_base', 'voice_model', 'clone_voice_id', 'reference_audio']
-const boolKeys = ['text_replies_enabled', 'broadcast_enabled', 'reply_audio', 'reply_existing', 'reply_mention']
+const boolKeys = ['text_replies_enabled', 'broadcast_enabled', 'reply_audio', 'comment_replies_enabled', 'reply_existing', 'reply_mention']
 const intKeys = ['poll_seconds', 'reply_seconds', 'speech_seconds', 'max_reply', 'speech_rate']
 export class AssistantController extends EventEmitter {
   constructor(bridge = new WindowsBridge(), room = new RoomBrowser()) {
@@ -54,6 +56,8 @@ export class AssistantController extends EventEmitter {
     room.on('account-changed', () => { if (this.engine.running) { this.stop(); this.record('log', '检测到抖音账号切换，本轮运行已停止。核对账号后重新开始。') } })
   }
   async initialize({ hotkey = true } = {}) {
+    this.knowledge = await new KnowledgeBase(dataDir()).initialize()
+    this.engine.knowledge = this.knowledge
     let warning = ''
     try { Object.assign(this, await loadConfig()) }
     catch (e) { this.product = structuredClone(DEFAULT_PRODUCT); this.settings = structuredClone(DEFAULT_SETTINGS); this.admin = null; warning = `配置读取失败，已使用默认值：${e.message}` }
@@ -104,11 +108,15 @@ export class AssistantController extends EventEmitter {
     const activeProvider = settings.ai_provider || inferProvider(settings.base_url)
     settings.ai_provider = activeProvider
     return {
-      version: '0.5.2', revision: this.stateRevision, product: structuredClone(this.product), settings,
+      version: '0.5.2', revision: this.stateRevision, product: structuredClone(this.product), settings, knowledge: this.knowledge?.state(),
       ai_provider: activeProvider, ai_provider_label: providerLabel(activeProvider, settings.base_url),
       ai_connected: !!(settings.base_url && settings.model),
       has_api_key: !!this.key, api_key_hint: keyHint(this.key), has_voice_key: !!this.voiceKey, voice_key_hint: keyHint(this.voiceKey), models: MODELS,
       runtime: { ...this.runtime, running: this.engine.running, starting: this.starting, jobs: this.jobs, selecting: this.selecting,
+        broadcast_enabled: !!this.engine.broadcastEnabled, broadcast_paused: !!this.engine.broadcastControl?.paused,
+        broadcast_manual_paused: !!this.engine.manualPaused, comment_priority: !!this.engine.commentPriority,
+        broadcast_script_pending: !!(this.engine.running && this.engine.broadcastEnabled && this.engine.broadcastPoints !== this.engine.activeBroadcastPoints),
+        pending_comments: this.engine.pendingComments || 0,
         region_text: this.room.state().message,
         target_text: this.room.account?.logged_in ? `抖音账号：${this.room.account.nickname}` : '请先登录抖音账号', segment_count: broadcastSegments(this.product).length },
       counts: { ...this.counts }, logs: structuredClone(this.logs), ocr: structuredClone(this.ocr), room: this.room.state(), preview: { ...this.preview }, voice: { ...this.voice }, probe: structuredClone(this.probe),
@@ -186,7 +194,7 @@ export class AssistantController extends EventEmitter {
     for (const key of stringKeys) if (key in incoming) settings[key] = String(incoming[key]).trim()
     for (const key of boolKeys) if (key in incoming) { if (typeof incoming[key] !== 'boolean') throw new Error(`${key} 设置无效。`); settings[key] = incoming[key] }
     for (const key of intKeys) if (key in incoming) {
-      if (incoming[key] === '' || typeof incoming[key] === 'boolean' || !Number.isInteger(Number(incoming[key]))) throw new Error('间隔、字数和语速请填写整数。')
+      if (!['number', 'string'].includes(typeof incoming[key]) || (typeof incoming[key] === 'string' && !incoming[key].trim()) || !Number.isInteger(Number(incoming[key]))) throw new Error('间隔、字数和语速请填写整数。')
       settings[key] = Number(incoming[key])
     }
     if ('clone_speed' in incoming) settings.clone_speed = Number(incoming.clone_speed)
@@ -211,8 +219,12 @@ export class AssistantController extends EventEmitter {
     this.saveQueue = operation; await operation
     this.record('log', '配置已保存。')
   }
-  async job(task, { background = false, message = '' } = {}) {
-    this.assertIdle()
+  async job(task, { background = false, message = '', allowWhileRunning = false } = {}) {
+    if (allowWhileRunning) {
+      if (this.jobs || this.selecting || this.starting) throw new Error('请等待当前操作结束。')
+    } else {
+      this.assertIdle()
+    }
     this.jobController = new AbortController(); const signal = this.jobController.signal
     this.jobs++; if (message) this.voice.clone_state = message; this.notify()
     const run = async () => {
@@ -257,11 +269,34 @@ export class AssistantController extends EventEmitter {
   }
   async action(path, body = {}) {
     const stateResult = result => ({ ...result, state: this.state() })
+    if (path === '/api/knowledge/upload') {
+      const document = await this.job(signal => this.knowledge.upload(body, signal))
+      this.record('log', `知识库文档已就绪：${document.filename}（${document.chunks} 个片段）`)
+      return stateResult({ document })
+    }
+    if (path === '/api/knowledge/delete') {
+      await this.knowledge.remove(String(body.id || ''))
+      this.notify(); return stateResult()
+    }
+    if (path === '/api/knowledge/search') {
+      const question = String(body.question || '').trim()
+      if (!question) throw new Error('请输入要检索的问题。')
+      return { sources: this.knowledge.search(question) }
+    }
+    if (path === '/api/knowledge/ask') {
+      const question = String(body.question || '').trim()
+      if (!question) throw new Error('请输入要测试的问题。')
+      const model = this.settings.base_url && this.settings.model ? new ModelClient(this.settings.base_url, this.settings.model, this.key || process.env.LIVE_AI_API_KEY || '') : null
+      const result = await this.job(signal => answerQuestion({ product: this.product, question, knowledge: this.knowledge, model, signal }))
+      return stateResult({ ...result, answer: result.answer ? trimReply(result.answer, this.settings.max_reply) : model ? '现有资料不足以回答，请补充相关文档。' : '请先在 Admin 管理后台配置 AI 模型，再使用知识库生成回答。', passed: !!result.answer })
+    }
     if (path === '/api/generate-script') {
-      this.assertIdle()
+      const docIds = Array.isArray(body.knowledge_doc_ids) ? body.knowledge_doc_ids.map(String).filter(Boolean) : []
+      const documents = docIds.length ? this.knowledge.getDocumentsByIds(docIds) : []
+      if (docIds.length && !documents.length) throw new Error('所选知识库文档不存在或已删除，请重新选择。')
       const { product, settings, key } = await this.parse(body, { requireScript: false })
       if (!settings.base_url || !settings.model) throw new Error('请先在 Admin 管理后台配置 AI 模型地址和模型名称，再生成话术。')
-      const result = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '').generateScript(product, signal))
+      const result = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '').generateScript(product, signal, documents), { allowWhileRunning: true })
       // Return a draft. The browser applies it only if its source fields are unchanged.
       // Existing saved scripts stay intact until the user saves the resulting form.
       return stateResult(result)
@@ -270,17 +305,45 @@ export class AssistantController extends EventEmitter {
     if (path === '/api/start') {
       this.assertIdle(); this.starting = true
       this.startController = new AbortController(); const signal = this.startController.signal
+      let active
       try {
         const parsed = await this.parse(body)
         signal.throwIfAborted()
         await this.save(parsed)
         signal.throwIfAborted()
-        const active = await this.engine.start(structuredClone(parsed.product), structuredClone(parsed.settings), parsed.key, parsed.voiceKey, signal)
-        this.runtime.status_text = '运行中 · ' + [active.speech && '循环播报', active.comments && (active.live ? '发文字' : '回复预览'), active.comments && !active.speech && parsed.settings.reply_audio && '语音答评'].filter(Boolean).join(' + ')
-        this.notify(); return stateResult({ active })
+        active = await this.engine.start(structuredClone(parsed.product), structuredClone(parsed.settings), parsed.key, parsed.voiceKey, signal, { broadcastPaused: Boolean(body.broadcast_paused) })
+        this.runtime.status_text = '运行中 · ' + [active.speech && (this.engine.manualPaused ? '播报已关闭' : '循环播报'), active.comments && (!parsed.settings.comment_replies_enabled ? '评论仅监测' : parsed.settings.reply_audio ? '评论优先语音回复' : active.live ? '发文字' : '回复预览')].filter(Boolean).join(' + ')
       } finally { this.starting = false; this.notify() }
+      return stateResult({ active })
     }
     if (path === '/api/stop') { this.stop(); return stateResult() }
+    if (path === '/api/broadcast/script') {
+      if (this.starting || this.jobs || this.selecting) throw new Error('请等待当前准备或测试完成后再应用话术。')
+      if (typeof body.points !== 'string' || !body.points.trim()) throw new Error('请至少填写一段播报话术。')
+      const product = { ...this.product, points: body.points.trim() }
+      validateProduct(product)
+      // Only persist the script. Unrelated product/voice drafts in the UI stay local.
+      await this.save({ product, settings: this.settings, key: this.key, voiceKey: this.voiceKey })
+      this.engine.updateBroadcastScript(product.points)
+      this.notify()
+      return stateResult()
+    }
+    if (path === '/api/runtime-settings') {
+      if (this.starting || this.jobs || this.selecting) throw new Error('请等待当前准备或测试完成后再修改运行设置。')
+      const settings = Object.fromEntries(['comment_replies_enabled', 'speech_seconds'].filter(key => key in body).map(key => [key, body[key]]))
+      if (!Object.keys(settings).length) throw new Error('请设置评论回复开关或播报间隔。')
+      const parsed = await this.parse({ settings }, { requireScript: false })
+      await this.save(parsed)
+      if (this.engine.running) {
+        await this.engine.configureRun(parsed.settings)
+        this.runtime.status_text = '运行中 · ' + [this.engine.broadcastEnabled && '循环播报', this.engine.commentsMonitoring && (parsed.settings.comment_replies_enabled ? '评论优先语音回复' : '评论仅监测')].filter(Boolean).join(' + ')
+      }
+      this.notify(); return stateResult()
+    }
+    if (path === '/api/broadcast/pause' || path === '/api/broadcast/play') {
+      await this.engine.pauseBroadcast(path === '/api/broadcast/pause')
+      this.notify(); return stateResult()
+    }
     if (path === '/api/probe') {
       const probe = await this.job(async signal => {
         const result = await this.bridge.call('probe', {}, signal)
@@ -339,13 +402,12 @@ export class AssistantController extends EventEmitter {
       const { product, settings, key } = await this.parse(body)
       const question = path === '/api/try-model' ? '请告诉我这个商品是什么、多少钱。' : String(body.question || '').trim()
       if (!question) throw new Error('请先输入评论。')
-      let answer = path === '/api/preview-question' ? localAnswer(product, question) : '', source = answer ? 'local' : 'none'
-      if (!answer && (path === '/api/try-model' || (settings.base_url && settings.model))) {
-        answer = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '').reply(product, question, signal)); source = answer ? 'model' : path === '/api/try-model' ? 'warning' : 'none'
-      }
+      const model = path === '/api/try-model' || (settings.base_url && settings.model) ? new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '') : null
+      const result = await this.job(signal => answerQuestion({ product, question, knowledge: this.knowledge, model, signal, forceModel: path === '/api/try-model' }))
+      let { answer, source } = result
       const passed = !!answer
       answer = answer ? trimReply(answer, settings.max_reply) : path === '/api/try-model' ? '接口已返回，但回答未通过校验。' : '资料不足，本条跳过。可以补充常见问答或配置 AI 接口。'
-      this.preview = { answer, source }; this.notify(); return stateResult({ answer, source, passed })
+      this.preview = { answer, source, sources: result.sources }; this.notify(); return stateResult({ answer, source, passed, sources: result.sources })
     }
     if (path === '/api/pick-audio') {
       const result = await this.job(signal => this.bridge.call('pick', {}, signal, 300000))
@@ -477,16 +539,14 @@ export class AssistantController extends EventEmitter {
       const effectiveKey = (baseUrl || model || body.api_key_action) ? key : this.key
       const question = path === '/api/admin/try-model' ? '请告诉我这个商品是什么、多少钱。' : String(body.question || '').trim()
       if (!question) throw new Error('请先输入测试评论。')
-      let answer = path === '/api/admin/preview-question' ? localAnswer(this.product, question) : '', source = answer ? 'local' : 'none'
-      if (!answer && (path === '/api/admin/try-model' || (effectiveBase && effectiveModel))) {
-        if (!effectiveBase || !effectiveModel) throw new Error('请先选择模型提供商并填写 API 基础地址和模型名称。')
-        answer = await this.job(signal => new ModelClient(effectiveBase, effectiveModel, effectiveKey || process.env.LIVE_AI_API_KEY || '').reply(this.product, question, signal))
-        source = answer ? 'model' : path === '/api/admin/try-model' ? 'warning' : 'none'
-      }
+      if (path === '/api/admin/try-model' && (!effectiveBase || !effectiveModel)) throw new Error('请先选择模型提供商并填写 API 基础地址和模型名称。')
+      const client = effectiveBase && effectiveModel ? new ModelClient(effectiveBase, effectiveModel, effectiveKey || process.env.LIVE_AI_API_KEY || '') : null
+      const result = await this.job(signal => answerQuestion({ product: this.product, question, knowledge: this.knowledge, model: client, signal, forceModel: path === '/api/admin/try-model' }))
+      let { answer, source } = result
       const passed = !!answer
       answer = answer ? trimReply(answer, this.settings.max_reply) : path === '/api/admin/try-model' ? '接口已返回，但回答未通过校验。' : '资料不足，本条跳过。可以补充常见问答或检查模型配置。'
-      this.preview = { answer, source }; this.notify()
-      return { answer, source, passed, admin_state: this.adminState(), state: this.state() }
+      this.preview = { answer, source, sources: result.sources }; this.notify()
+      return { answer, source, passed, sources: result.sources, admin_state: this.adminState(), state: this.state() }
     }
     if (path === '/api/admin/policy/save') {
       this.assertIdle()

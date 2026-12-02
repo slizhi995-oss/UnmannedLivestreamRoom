@@ -124,7 +124,9 @@ export function installRoomReader() {
     const self = document.querySelector('[data-e2e="user-self"],header [data-e2e="user-info"],nav [data-e2e="user-info"],header [data-e2e="user-profile"],[data-e2e="top-nav"] [data-e2e="user-info"]')
     const selfLink = self?.querySelector('a[href*="/user/"]') || (self?.matches('a[href*="/user/"]') ? self : null)
     const nickname = clean(self?.querySelector('[data-e2e="user-nickname"],[class*="nickname"],[class*="user-name"]')?.textContent || self?.querySelector('img')?.getAttribute('alt'))
-    const account = selfLink && nickname && !/^(登录|头像|我的头像|用户头像|我)$/.test(nickname) ? { logged_in: true, nickname, user_id: selfLink.getAttribute('href').split('/user/')[1]?.split(/[?#/]/)[0] || '', platform_id: '' } : null
+    const rawAvatar = self?.querySelector('img')?.getAttribute('src') || ''
+    const avatarUrl = /^https?:\/\//i.test(rawAvatar) ? rawAvatar : ''
+    const account = selfLink && nickname && !/^(登录|头像|我的头像|用户头像|我)$/.test(nickname) ? { logged_in: true, nickname, user_id: selfLink.getAttribute('href').split('/user/')[1]?.split(/[?#/]/)[0] || '', platform_id: '', avatar_url: avatarUrl } : null
     const sendReady = !!send && !send.hasAttribute('disabled') && send.getAttribute('aria-disabled') !== 'true' && !send.matches('.disable,.disabled,[data-disabled="true"]') && getComputedStyle(send).pointerEvents !== 'none'
     current = { chat_found: !!root && !displaced, input_found: inputReady && !displaced, send_found: sendReady && !displaced, send_present: !!send && !displaced, comments: displaced ? [] : comments.slice(-200), status, message, account }
   }

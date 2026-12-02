@@ -13,6 +13,7 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('直播助理仅允许监听本机回环地址。')
   controller ||= await new AssistantController().initialize()
   const clients = new Set(), sockets = new Set(), adminSessions = new Map()
+  const pendingStates = new Map()
   let closing = false
   const json = (res, status, data, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers }); res.end(JSON.stringify(data)) }
   const readAdminSession = req => {
@@ -28,7 +29,15 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
   }
   const broadcast = (name, data) => {
     const payload = `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
-    for (const client of clients) if (!client.write(payload)) { client.destroy(); clients.delete(client) }
+    for (const client of clients) {
+      // A full state can exceed the stream buffer once logs accumulate. False
+      // means wait for drain, not disconnect; retain only the newest state.
+      if (client.writableNeedDrain) {
+        if (name === 'state') pendingStates.set(client, payload)
+        continue
+      }
+      client.write(payload)
+    }
   }
   controller.on('state', state => broadcast('state', state)); controller.on('log', log => broadcast('log', log))
   const server = http.createServer(async (req, res) => {
@@ -69,12 +78,16 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
         if (!authorized && !equals(url.searchParams.get('token'), token)) return json(res, 403, { ok: false, error: '未授权的事件订阅。' })
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
         clients.add(res); res.write(`event: state\ndata: ${JSON.stringify(controller.state())}\n\n`)
-        const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 15000)
-        req.on('close', () => { clearInterval(heartbeat); clients.delete(res) }); return
+        res.on('drain', () => {
+          const latest = pendingStates.get(res)
+          if (latest) { pendingStates.delete(res); res.write(latest) }
+        })
+        const heartbeat = setInterval(() => { if (!res.writableNeedDrain) res.write(': keepalive\n\n') }, 15000)
+        req.on('close', () => { clearInterval(heartbeat); clients.delete(res); pendingStates.delete(res) }); return
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         if (!authorized || !equals(header, token)) return json(res, 403, { ok: false, error: '缺少安全令牌，请刷新页面。' })
-        const limit = url.pathname === '/api/upload-audio' ? 16 * 1024 * 1024 : 512 * 1024
+        const limit = ['/api/upload-audio', '/api/knowledge/upload'].includes(url.pathname) ? 16 * 1024 * 1024 : 512 * 1024
         if (Number(req.headers['content-length']) > limit) return json(res, 413, { ok: false, error: '请求体过大。' })
         let size = 0; const parts = []
         for await (const chunk of req) { size += chunk.length; if (size > limit) { json(res, 413, { ok: false, error: '请求体过大。' }); return } parts.push(chunk) }
@@ -121,7 +134,7 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
   const url = `http://${host}:${server.address().port}/?token=${token}`
   const close = async () => {
     if (closing) return; closing = true
-    for (const client of clients) client.end(); clients.clear()
+    for (const client of clients) client.end(); clients.clear(); pendingStates.clear()
     await controller.close()
     for (const socket of sockets) socket.destroy()
     await new Promise(resolveClose => server.close(resolveClose))

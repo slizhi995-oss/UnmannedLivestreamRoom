@@ -79,5 +79,30 @@ test('HTTP/SSE 完整流程：鉴权、配置兼容、密钥脱敏、问答、OC
       abort.abort(); await reader.cancel().catch(() => {})
       assert.equal((await (await request('/api/stop', {})).json()).ok, true)
     })
+    await t.test('日志较多的大状态推送不会断开，后续暂停及停止状态继续送达', async () => {
+      const abort = new AbortController()
+      const timeout = setTimeout(() => abort.abort(), 5000)
+      let reader
+      try {
+        const response = await fetch(base + '/api/events?token=' + app.token, { signal: abort.signal })
+        reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        const readUntil = async marker => {
+          while (!buffer.includes(marker)) {
+            const { value, done } = await reader.read()
+            assert.equal(done, false, '状态流不应因缓冲区满而断开')
+            buffer += decoder.decode(value, { stream: true })
+          }
+        }
+        await readUntil('event: state')
+        controller.record('speech', '长话术测试。'.repeat(30000))
+        await readUntil('长话术测试。'.repeat(30000))
+        controller.record('broadcast_state', '已手动暂停 · 大状态后仍可暂停')
+        await readUntil('大状态后仍可暂停')
+        controller.record('broadcast_state', '已停止 · 大状态后仍可停止')
+        await readUntil('大状态后仍可停止')
+      } finally { clearTimeout(timeout); abort.abort(); await reader?.cancel().catch(() => {}) }
+    })
   } finally { await app.close(); delete process.env.LIVE_ASSISTANT_DATA; await rm(directory, { recursive: true, force: true }) }
 })

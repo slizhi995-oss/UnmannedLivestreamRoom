@@ -29,9 +29,13 @@ export function RoomView({ target }: { target: Target }) {
       else setTimeout(() => container.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
     }
     const state = (event: Event) => {
-      const runtime = (event as CustomEvent).detail.runtime
+      const detail = (event as CustomEvent).detail
+      const runtime = detail.runtime || {}
       locked.current = !!(runtime.running || runtime.starting)
       setBusy(locked.current)
+      if (target === 'login' && detail.room?.account?.logged_in) {
+        setOpen(false); setSource(''); dialog.current?.close()
+      }
     }
     window.addEventListener('assistant-room-view', show)
     window.addEventListener('assistant-room-state', state)
@@ -127,7 +131,7 @@ export function RoomView({ target }: { target: Target }) {
       </div>
     </div>
     {target === 'login' && <div className="btn-row"><button className="btn btn-primary" onClick={() => {
-      close(); document.getElementById('btnRefreshDouyinAccount')?.click()
+      close(); window.dispatchEvent(new CustomEvent('assistant-check-account'))
     }}>完成登录，检测账号</button></div>}
   </>
   if (target === 'login') return <dialog ref={dialog} className="room-view-dialog" onCancel={close}><section className="room-view card">{open && content}</section></dialog>

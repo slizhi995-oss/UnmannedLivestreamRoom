@@ -166,7 +166,7 @@ export class SpeechService {
     signal?.throwIfAborted()
     const s = this.settings
     if (!text.trim()) throw new Error('播报话术不能为空。')
-    if (!this.client) return { play: signal => this.bridge.speak(text, s.voice, s.speech_rate, signal) }
+    if (!this.client) return { play: (signal, control) => this.bridge.speak(text, s.voice, s.speech_rate, signal, control) }
     if (!this.ready) { await this.client.waitReady(s.clone_voice_id, signal); this.ready = true }
     const base = { endpoint: this.client.base, model: this.client.model, voice_id: s.clone_voice_id, speed: s.clone_speed, style: speechStyle(this.client.model, this.preset) }
     const path = await this.cache.getOrCreate({ ...base, text, format: 'pcm24k-whole-round-v1' }, async () => {
@@ -198,7 +198,7 @@ export class SpeechService {
     }, signal)
     signal?.throwIfAborted()
     const { duration } = wavInfo(await readFile(path))
-    return { play: signal => this.bridge.call('play', { path }, signal, Math.max(600000, Math.ceil(duration * 1000) + 60000)) }
+    return { play: (signal, control) => this.bridge.call('play', { path }, signal, Math.max(600000, Math.ceil(duration * 1000) + 60000), control) }
   }
   async speak(text, signal) {
     const playback = await this.prepare(text, signal)

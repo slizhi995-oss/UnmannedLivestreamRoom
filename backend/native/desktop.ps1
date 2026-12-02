@@ -20,7 +20,15 @@ try {
         Add-Type -AssemblyName System
         Add-Type -TypeDefinition @'
 using System;
+using System.Runtime.InteropServices;
+using System.Text;
 public static class LivePlaybackAudio {
+ [DllImport("winmm.dll", CharSet=CharSet.Unicode)] static extern int mciSendString(string command,StringBuilder result,int length,IntPtr callback);
+ public static string Command(string command) {
+  var result=new StringBuilder(256);int code=mciSendString(command,result,result.Capacity,IntPtr.Zero);
+  if(code!=0)throw new Exception("Windows 音频播放失败："+code);
+  return result.ToString();
+ }
  public static double Gain = 1;
  public static byte[] Prepare(byte[] wav) {
   if(wav.Length<44 || System.Text.Encoding.ASCII.GetString(wav,0,4)!="RIFF" || System.Text.Encoding.ASCII.GetString(wav,8,4)!="WAVE")throw new Exception("无法播放无效的 WAV 音频。");
@@ -44,9 +52,28 @@ public static class LivePlaybackAudio {
 }
 '@
         $audio = [LivePlaybackAudio]::Prepare([IO.File]::ReadAllBytes([string]$request.path))
-        $stream = New-Object IO.MemoryStream(,$audio)
-        $player = New-Object System.Media.SoundPlayer($stream)
-        try { $player.Load(); $player.PlaySync() } finally { $player.Stop(); $player.Dispose(); $stream.Dispose() }
+        if (-not $request.control_path) {
+            $stream = New-Object IO.MemoryStream(,$audio)
+            $player = New-Object System.Media.SoundPlayer($stream)
+            try { $player.Load(); $player.PlaySync() } finally { $player.Stop(); $player.Dispose(); $stream.Dispose() }
+        } else {
+            $playPath = Join-Path ([IO.Path]::GetDirectoryName([string]$RequestPath)) 'normalized.wav'
+            [IO.File]::WriteAllBytes($playPath, $audio)
+            $null = [LivePlaybackAudio]::Command(('open "{0}" type waveaudio alias live_script' -f $playPath))
+            try {
+                $started = $false; $paused = $false; $command = 'playing'
+                while ($true) {
+                    try { $next = [IO.File]::ReadAllText([string]$request.control_path); if ($next) { $command = $next } } catch {}
+                    $shouldPause = $command.StartsWith('paused')
+                    if ($shouldPause -and $started -and -not $paused) { $null = [LivePlaybackAudio]::Command('pause live_script'); $paused = $true }
+                    elseif (-not $shouldPause -and -not $started) { $null = [LivePlaybackAudio]::Command('play live_script'); $started = $true }
+                    elseif (-not $shouldPause -and $paused) { $null = [LivePlaybackAudio]::Command('play live_script'); $paused = $false }
+                    [IO.File]::WriteAllText([string]$request.ack_path, $command)
+                    if ($started -and -not $paused -and [LivePlaybackAudio]::Command('status live_script mode') -eq 'stopped') { break }
+                    Start-Sleep -Milliseconds 25
+                }
+            } finally { $null = [LivePlaybackAudio]::Command('close live_script') }
+        }
         @{ok=$true;played=$true;gain=[Math]::Round([LivePlaybackAudio]::Gain,2)} | ConvertTo-Json -Compress
         exit 0
     }

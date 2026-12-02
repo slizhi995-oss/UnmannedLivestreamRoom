@@ -1,0 +1,87 @@
+import { useEffect, useRef, useState } from 'react'
+import { MonitorPlay, Maximize2, Radio } from 'lucide-react'
+
+type RoomState = { url?: string; status?: string; message?: string }
+
+export function LiveRoomPreview() {
+  const container = useRef<HTMLElement>(null)
+  const [room, setRoom] = useState<RoomState>({})
+  const [liveStage, setLiveStage] = useState(false)
+  const [visible, setVisible] = useState(false)
+  const [source, setSource] = useState('')
+  const [error, setError] = useState('')
+  const [updated, setUpdated] = useState('')
+  const [retry, setRetry] = useState(0)
+  const connected = !!room.url && !['disconnected', 'connecting'].includes(room.status || '')
+
+  useEffect(() => {
+    setLiveStage(document.getElementById('tab-overview')?.dataset.stage === 'live')
+    const state = (event: Event) => {
+      const detail = (event as CustomEvent).detail
+      setRoom(detail.room || {})
+      if (typeof detail.runtime?.running === 'boolean') setLiveStage(detail.runtime.running)
+    }
+    const stage = (event: Event) => setLiveStage((event as CustomEvent).detail === 'live')
+    window.addEventListener('assistant-room-state', state)
+    window.addEventListener('assistant-workspace-stage', stage)
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
+    if (container.current) observer.observe(container.current)
+    return () => { observer.disconnect(); window.removeEventListener('assistant-room-state', state); window.removeEventListener('assistant-workspace-stage', stage) }
+  }, [])
+
+  useEffect(() => {
+    setSource(''); setUpdated(''); setError('')
+    if (!visible || !connected || !liveStage) return
+    const abort = new AbortController()
+    let timer: ReturnType<typeof setTimeout>, currentUrl = ''
+    const refresh = async () => {
+      try {
+        if (document.visibilityState === 'hidden') return
+        const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
+        const response = await fetch('/api/room/view/frame?target=room', {
+          headers: { 'X-Assistant-Token': token }, signal: abort.signal, cache: 'no-store',
+        })
+        if (!response.ok) throw new Error((await response.json()).error || '画面暂时不可用')
+        const next = URL.createObjectURL(await response.blob())
+        if (abort.signal.aborted) { URL.revokeObjectURL(next); return }
+        const previous = currentUrl; currentUrl = next
+        setSource(next); setError(''); setUpdated(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
+        if (previous) URL.revokeObjectURL(previous)
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          setError((err as Error).message); setSource(''); setUpdated('')
+          if (currentUrl) URL.revokeObjectURL(currentUrl)
+          currentUrl = ''
+        }
+      } finally {
+        if (!abort.signal.aborted) timer = setTimeout(refresh, 650)
+      }
+    }
+    refresh()
+    return () => { abort.abort(); clearTimeout(timer); if (currentUrl) URL.revokeObjectURL(currentUrl) }
+  }, [visible, connected, liveStage, room.url, retry])
+
+  return <section className="card live-room-preview" id="liveRoomPreview" ref={container}>
+    <div className="card-header">
+      <h2><Radio size={17} aria-hidden="true" />直播间画面</h2>
+      <div className="btn-row">
+        <span className={`badge ${source ? 'badge-success' : 'badge-neutral'}`}>{source ? '画面同步中' : connected ? '等待画面' : '未连接'}</span>
+        <button className="btn btn-ghost btn-sm" disabled={!connected} onClick={() => setRetry(value => value + 1)}>刷新</button>
+        <button className="btn btn-outline btn-sm" disabled={!source} onClick={() => {
+          const action = document.fullscreenElement ? document.exitFullscreen() : container.current?.requestFullscreen()
+          action?.catch(() => setError('当前浏览器无法进入全屏，请使用浏览器缩放查看。'))
+        }}><Maximize2 size={14} aria-hidden="true" />全屏</button>
+      </div>
+    </div>
+    <div className="live-preview-screen">
+      {source ? <img src={source} alt="已连接抖音直播间的完整页面画面" /> : <div className="live-preview-empty">
+        <MonitorPlay size={42} strokeWidth={1.3} aria-hidden="true" />
+        <strong>{error ? '画面暂时不可用' : connected ? '正在获取直播间画面…' : '在这里查看你的直播间'}</strong>
+        <p>{error || (connected ? room.message : '先在开播准备中连接直播间，即可同步查看直播视频、商品和互动区。')}</p>
+        {!connected && <button className="btn btn-primary-soft" onClick={() => window.dispatchEvent(new CustomEvent('assistant-goto-prepare'))}>前往连接直播间</button>}
+      </div>}
+    </div>
+    <div className="live-preview-footer"><span>完整页面 · 静音预览 · 约每秒刷新一次</span><span>{updated ? `最近更新 ${updated}` : '连接与播报状态以工作台提示为准'}</span></div>
+    {error && source && <p role="status" className="hint-line">{error}</p>}
+  </section>
+}

@@ -13,9 +13,10 @@
   },
   "DEFAULT_SETTINGS": {
     "work_mode": "desktop",
-    "reply_audio": false,
+    "reply_audio": true,
+    "comment_replies_enabled": false,
     "room_url": "",
-    "text_replies_enabled": true,
+    "text_replies_enabled": false,
     "broadcast_enabled": false,
     "region": null,
     "target": null,

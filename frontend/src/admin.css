@@ -110,6 +110,7 @@
   z-index: 20;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
   padding: 14px 28px;
   display: flex;
   align-items: center;
@@ -195,6 +196,7 @@
   background: var(--bg-subtle);
   border: 1.5px solid var(--border);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
   padding: 16px;
   cursor: pointer;
   display: flex;
@@ -207,12 +209,13 @@
 .admin-provider-card:hover {
   border-color: var(--primary-border);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
 }
 
 .admin-provider-card.selected {
   border-color: var(--primary);
   background: var(--primary-soft);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12), var(--shadow-sm);
 }
 
 .admin-provider-card-top {

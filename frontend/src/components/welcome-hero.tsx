@@ -1,12 +1,12 @@
+import { ShieldCheck } from "lucide-react"
+
 export function WelcomeHero() {
   return (
     <main className="welcome-page" id="welcomePage" aria-labelledby="welcomeTitle">
       <div className="welcome-content">
         <h1 className="welcome-title" id="welcomeTitle">
-        <button className="welcome-enter" id="btnWelcomeSkip" type="button" aria-label="让每一场直播，从容开始。进入工作台">
           <span>让每一场直播，</span>
           <span>从容开始。</span>
-        </button>
         </h1>
         <div className="welcome-login-card">
           <button className="welcome-login" id="btnWelcomeLogin" type="button">
@@ -19,6 +19,10 @@ export function WelcomeHero() {
           <p className="welcome-status" id="welcomeAuthStatus" role="status" aria-live="polite" hidden></p>
           <button className="welcome-check" id="btnWelcomeCheckLogin" type="button" hidden>已完成登录，检测账号</button>
         </div>
+        <button className="welcome-admin-btn" id="btnWelcomeAdmin" data-open-admin="true" type="button">
+          <ShieldCheck size={14} aria-hidden="true" />
+          <span>Admin 登录</span>
+        </button>
       </div>
     </main>
   )

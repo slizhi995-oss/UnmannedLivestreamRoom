@@ -24,7 +24,7 @@ export class RoomBrowser extends EventEmitter {
     super(); this.contextFactory = contextFactory; this.allowedUrl = allowedUrl
     this.info = { connected: false, status: 'disconnected', message: '粘贴房间链接后点击“连接直播间”，系统自动读取评论。', chat_found: false, input_found: false, send_found: false, url: '', comments: [] }
     this.readGeneration = null; this.readSequence = null
-    this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', message: '请先登录抖音。' }
+    this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '请先登录抖音。' }
     this.observedAccounts = new WeakMap()
   }
   state() { return structuredClone({ ...this.info, account: this.account }) }
@@ -36,11 +36,11 @@ export class RoomBrowser extends EventEmitter {
   async createContext() {
     if (this.contextFactory) return this.contextFactory()
     const directory = join(dataDir(), 'room-browser-profile'); await mkdir(directory, { recursive: true })
-    const options = { headless: false, viewport: null, locale: 'zh-CN', args: ['--start-maximized', '--autoplay-policy=user-gesture-required', '--mute-audio'], timeout: 20000 }
+    const options = { headless: true, viewport: { width: 1280, height: 800 }, locale: 'zh-CN', args: ['--mute-audio'], timeout: 20000 }
     for (const channel of ['msedge', 'chrome', undefined]) {
       try { return await chromium.launchPersistentContext(directory, { ...options, ...(channel ? { channel } : {}) }) }
       catch (error) {
-        if (!/not found|doesn't exist|executable|distribution/i.test(error.message)) throw new Error('无法启动外部直播窗口，可能已有旧实例占用抖音会话。请退出旧直播助理后重试。')
+        if (!/not found|doesn't exist|executable|distribution/i.test(error.message)) throw new Error('无法启动内置直播浏览器，可能已有旧实例占用抖音会话。请退出旧直播助理后重试。')
       }
     }
     throw new Error('未找到可用浏览器，请安装 Edge / Chrome，或运行 npx playwright install chromium。')
@@ -48,7 +48,16 @@ export class RoomBrowser extends EventEmitter {
   acceptAccount(account) {
     if (!account?.nickname || !account?.user_id) return
     const previous = this.account
-    this.account = { logged_in: true, nickname: String(account.nickname), user_id: String(account.user_id), platform_id: String(account.platform_id || ''), message: '已登录抖音，房间连接与发言使用此账号。' }
+    const nextUserId = String(account.user_id)
+    const sameUser = previous.logged_in && previous.user_id === nextUserId
+    this.account = {
+      logged_in: true,
+      nickname: String(account.nickname),
+      user_id: nextUserId,
+      platform_id: String(account.platform_id || (sameUser ? previous.platform_id : '') || ''),
+      avatar_url: String(account.avatar_url || (sameUser ? previous.avatar_url : '') || ''),
+      message: '已登录抖音，房间连接与发言使用此账号。',
+    }
     if (previous.logged_in && previous.user_id !== this.account.user_id) this.emit('account-changed')
     if (JSON.stringify(previous) !== JSON.stringify(this.account)) this.emit('state', this.state())
   }
@@ -58,7 +67,7 @@ export class RoomBrowser extends EventEmitter {
     this.observedAccounts.set(page, fingerprint)
     if (snapshot?.account) this.acceptAccount(snapshot.account)
     else if (page === this.accountPage && snapshot?.status === 'login_required' && this.account.logged_in) {
-      this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', message: '抖音登录已失效，请在抖音窗口重新登录。' }
+      this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '抖音登录已失效，请在抖音窗口重新登录。' }
       this.emit('account-changed'); this.emit('state', this.state())
     }
   }
@@ -69,7 +78,7 @@ export class RoomBrowser extends EventEmitter {
       // Observe the website's own authenticated self-profile response; never copy
       // browser cookies or call undocumented signed APIs on the user's behalf.
       const data = await response.json(), user = data.user
-      if (data.status_code === 0 && user?.nickname && (user.sec_uid || user.uid)) this.acceptAccount({ nickname: user.nickname, user_id: user.sec_uid || user.uid, platform_id: user.unique_id || user.short_id })
+      if (data.status_code === 0 && user?.nickname && (user.sec_uid || user.uid)) this.acceptAccount({ nickname: user.nickname, user_id: user.sec_uid || user.uid, platform_id: user.unique_id || user.short_id, avatar_url: user.avatar_thumb?.url_list?.[0] || user.avatar_medium?.url_list?.[0] || '' })
     } catch {}
   }
   async ensureContext(signal) {
@@ -80,7 +89,7 @@ export class RoomBrowser extends EventEmitter {
     context.on('response', response => { this.observeAccount(response) })
     context.on('close', () => {
       clearInterval(this.pollTimer); this.context = null; this.page = null; this.accountPage = null
-      this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', message: '抖音浏览器会话已关闭，请重新登录或连接。' }
+      this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '抖音浏览器会话已关闭，请重新登录或连接。' }
       this.update({ connected: false, status: 'disconnected', chat_found: false, input_found: false, comments: [], message: '抖音浏览器会话已关闭，点击连接可重新打开。' })
     })
     await context.addInitScript(installRoomReader)
@@ -133,7 +142,6 @@ export class RoomBrowser extends EventEmitter {
     if (this.connecting) throw new Error('直播间正在连接，请稍候。')
     if (this.page && !this.page.isClosed() && this.info.connected && this.requestedUrl === url && this.boundKey === roomKey(this.page.url()) && this.allowedUrl(this.page.url())) {
       await this.closeOtherLivePages(this.page, signal)
-      await this.page.bringToFront()
       const state = await this.inspect(signal)
       if (state.status !== 'session_conflict') return state
     }
@@ -145,7 +153,6 @@ export class RoomBrowser extends EventEmitter {
       if (!this.page || this.page.isClosed()) this.page = this.context.pages().find(page => page !== this.accountPage && !page.isClosed()) || await this.context.newPage()
       const page = this.page
       await this.closeOtherLivePages(page, signal)
-      await page.bringToFront()
       page.setDefaultTimeout(5000)
       this.readGeneration = null; this.readSequence = null
       const navigate = target => abortable(page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
@@ -189,7 +196,9 @@ export class RoomBrowser extends EventEmitter {
   }
   viewPage(target = 'room') {
     if (!['room', 'login'].includes(target)) throw new Error('无效的页面类型。')
-    const page = target === 'login' ? this.accountPage : this.page
+    const page = target === 'login'
+      ? (this.info.status === 'login_required' && this.page && !this.page.isClosed() ? this.page : this.accountPage)
+      : this.page
     if (!page || page.isClosed()) throw new Error(target === 'login' ? '请先点击登录抖音。' : '请先连接直播间。')
     const url = new URL(page.url())
     if (!['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(url.hostname)) throw new Error('当前页面不支持内置查看，请重新连接。')
@@ -249,7 +258,6 @@ export class RoomBrowser extends EventEmitter {
   async read(signal) {
     const snapshot = await this.snapshot(signal, this.readSequence)
     this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, chat_found: snapshot.chat_found, input_found: snapshot.input_found, send_found: snapshot.send_found, comments: snapshot.comments })
-    if (snapshot.status === 'ended') throw new Error(snapshot.message)
     if (snapshot.status !== 'ready') return { ready: false, comments: [], message: snapshot.message }
     const first = this.readGeneration !== snapshot.generation || this.readSequence === null
     const comments = first ? snapshot.comments : snapshot.events

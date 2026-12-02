@@ -104,7 +104,7 @@ export function validateProduct(product, { requireScript = true } = {}) {
 }
 export function validateSettings(s, live = false) {
   if (!['desktop', 'tablet'].includes(s.work_mode)) throw new Error('请选择电脑开播或平板开播模式。')
-  for (const key of ['reply_audio', 'text_replies_enabled', 'broadcast_enabled', 'reply_existing', 'reply_mention']) if (typeof s[key] !== 'boolean') throw new Error(`${key} 设置无效。`)
+  for (const key of ['reply_audio', 'comment_replies_enabled', 'text_replies_enabled', 'broadcast_enabled', 'reply_existing', 'reply_mention']) if (typeof s[key] !== 'boolean') throw new Error(`${key} 设置无效。`)
   const limits = { poll_seconds: [2, 60], reply_seconds: [5, 600], speech_seconds: [0, 3600], comment_ttl: [30, 3600], max_reply: [20, 200], speech_rate: [-10, 10], clone_speed: [.5, 2] }
   for (const [key, [low, high]] of Object.entries(limits)) if (typeof s[key] !== 'number' || !Number.isFinite(s[key]) || s[key] < low || s[key] > high) throw new Error(`${key} 应介于 ${low} 和 ${high} 之间。`)
   if (s.region && (!Array.isArray(s.region) || s.region.length !== 4 || !s.region.every(Number.isFinite) || s.region[2] < 40 || s.region[3] < 30)) throw new Error('评论区域太小，请重新框选。')

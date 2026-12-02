@@ -4,9 +4,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Table, TableHeader, TableBody, TableRow, TableCell, TableHead } from "@/components/ui/table"
+import { SwitchField } from "@/components/ui/switch"
 import { WelcomeHero } from "@/components/welcome-hero"
 import { AdminPortal } from "@/components/admin-portal"
+import { KnowledgePanel } from "@/components/knowledge-panel"
+import { LiveRoomPreview } from "@/components/live-room-preview"
+import { RoomView } from "@/components/room-view"
+import { VoiceSettingsPanel } from "@/components/voice-settings-panel"
 
 export default function App() { return (<>
 
@@ -23,8 +27,7 @@ export default function App() { return (<>
           </svg>
         </div>
         <div className={"brand-text"}>
-          <div className={"brand-title"}>{"直播助理 "}<span className={"version-tag"} id={"appVersion"}>{"0.5.2"}</span></div>
-          <div className={"brand-sub"}>{"网页端控制台"}</div>
+          <div className={"brand-title"}>{"智播助手"}</div>
         </div>
       </div>
 
@@ -36,22 +39,33 @@ export default function App() { return (<>
         </Button>
         <Button className={"nav-item"} data-tab={"product"}>
           <svg viewBox={"0 0 24 24"} fill={"none"} stroke={"currentColor"} strokeWidth={"2"}><path d={"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"}></path><path d={"M3 6h18"}></path><path d={"M16 10a4 4 0 0 1-8 0"}></path></svg>
-          <span>{"商品与播报"}</span>
+          <span>{"音色与话术"}</span>
         </Button>
 
-        <div className={"nav-group-label"}>{"声音与智能"}</div>
-        <Button className={"nav-item"} data-tab={"voice"}>
-          <svg viewBox={"0 0 24 24"} fill={"none"} stroke={"currentColor"} strokeWidth={"2"}><path d={"M9 18V5l12-2v13"}></path><circle cx={"6"} cy={"18"} r={"3"}></circle><circle cx={"18"} cy={"16"} r={"3"}></circle></svg>
-          <span>{"语音与音色"}</span>
-        </Button>
 
+
+        <Button className="nav-item" data-tab="knowledge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 3h6a3 3 0 0 1 3 3v15a4 4 0 0 0-4-2H4z"/><path d="M13 6a3 3 0 0 1 3-3h5v16h-4a4 4 0 0 0-4 2"/></svg>
+          <span>商家知识库</span>
+        </Button>
       </nav>
 
-      <div className={"sidebar-dock"}>
-        <div className={"dock-actions"}>
-          <Button className={"btn btn-primary-soft btn-sm"} id={"btnSidebarLogin"} type={"button"}>{"登录抖音"}</Button>
-          <Button className={"btn btn-ghost btn-sm"} id={"btnOpenData"} type={"button"}>{"打开数据目录"}</Button>
-          <Button className={"btn btn-ghost btn-sm danger-text"} id={"btnShutdown"} type={"button"}>{"退出软件"}</Button>
+      <div className={"sidebar-dock"} id={"sidebarAccountDock"}>
+        <div className={"sidebar-account-card"} id={"sidebarAccountCard"}>
+          <div className={"sidebar-account-avatar"} aria-hidden={"true"}>
+            <img id={"sidebarAccountAvatarImg"} alt={""} hidden={true} />
+            <span id={"sidebarAccountAvatarFallback"}>{"抖"}</span>
+          </div>
+          <div className={"sidebar-account-info"}>
+            <div className={"sidebar-account-head"}>
+              <span className={"sidebar-account-name"} id={"sidebarAccountNickname"}>{"未登录"}</span>
+              <span className={"sidebar-account-status"} id={"sidebarAccountStatus"}>
+                <span className={"sidebar-account-dot"} aria-hidden={"true"}></span>
+                <span id={"sidebarAccountStatusText"}>{"未登录"}</span>
+              </span>
+            </div>
+            <div className={"sidebar-account-meta"} id={"sidebarAccountMeta"}>{"请先登录抖音账号"}</div>
+          </div>
         </div>
       </div>
     </aside>
@@ -59,149 +73,154 @@ export default function App() { return (<>
     
     <main className={"main-content"}>
       
-      <section className={"tab-panel active"} id={"tab-overview"}>
-        <div className={"page-head"}>
-          <div>
-            <h1>{"开播工作台"}</h1>
-            <p className={"page-desc"}>{"连接直播间，查看可解析观众评论和实时播报过程。"}</p>
-          </div>
-          <div className={"page-head-meta"}>
-            <span className={"kbd-hint"}>{"全局快捷键 "}<kbd>{"F8"}</kbd>{" 可随时紧急停止"}</span>
+      <section className={"tab-panel active"} id={"tab-overview"} data-stage="prepare">
+        <div className={"overview-flip-scene"}>
+          <div className={"overview-flip-card"} id={"overviewFlipCard"}>
+            <Card className={"card overview-flip-face overview-flip-front prepare-room-card"} id={"roomConnection"} data-workspace-stage="prepare">
+              <div className={"prepare-card-inner"}>
+                <div className={"form-group prepare-room-group"}>
+                  <Label htmlFor={"inpRoomUrl"} className={"prepare-room-label"}>{"直播间链接"}</Label>
+                  <div className={"input-with-action"}>
+                    <Input type={"text"} id={"inpRoomUrl"} placeholder={"粘贴抖音分享文字、https://live.douyin.com/... 或数字房间号"} />
+                    <Button className={"btn btn-primary-soft"} id={"btnOpenRoom"} type={"button"}>{"连接直播间"}</Button>
+                  </div>
+                </div>
+                <div className={"prepare-start-row"}>
+                  <Button className={"btn btn-primary prepare-start-btn"} id={"btnStart"} type={"button"}>{"开始运行"}</Button>
+                </div>
+              </div>
+            </Card>
+
+            <section className={"card overview-flip-face overview-flip-back live-room-card"} id={"liveRoomCard"} data-workspace-stage="live" aria-label={"直播间工作台"} aria-hidden={true}>
+              <div className="live-workspace-topbar">
+                <div className="live-workspace-title">
+                  <h1>{"开播工作台"}</h1>
+                  <Badge className="badge badge-neutral" id="workspaceRunBadge">{"助理未运行"}</Badge>
+                </div>
+                <div className="room-run-actions" id="roomRunActions" aria-label="直播运行控制">
+                  <Button className="btn btn-outline" id="btnLiveFullscreen" type="button" aria-pressed={false}>{"全屏"}</Button>
+                  <Button className="btn btn-danger" id="btnStop" type="button" title="停止（F8）">{"停止"}</Button>
+                </div>
+              </div>
+
+              <div className="live-workspace-grid">
+                <LiveRoomPreview />
+
+                <Card className="card live-script-card" id="liveScriptPanel">
+                  <div className="live-script-section">
+                    <div className="card-header">
+                      <div className="live-card-title-group">
+                        <h2>直播话术</h2>
+                        <Badge className="badge badge-info" id="liveScriptCount">0 段</Badge>
+                      </div>
+                      <SwitchField
+                        id={"chkBroadcastPlayback"}
+                        label={"播放播报"}
+                        labelId={"broadcastPlaybackLabel"}
+                        reverse={true}
+                        defaultChecked={false}
+                        disabled={true}
+                      />
+                    </div>
+                    <div className="script-knowledge-box live-knowledge-box" id="liveScriptKnowledgeSection">
+                      <div className="script-knowledge-head">
+                        <span className="sub-label">{"选择知识库文档"}</span>
+                        <div className="btn-row">
+                          <Button className="btn btn-ghost btn-sm" id="btnLiveSelectAllDocs" type="button">{"全选"}</Button>
+                          <Button className="btn btn-ghost btn-sm" id="btnLiveClearSelectedDocs" type="button">{"清空"}</Button>
+                          <Button className="btn btn-ghost btn-sm" data-jump="knowledge" type="button">{"前往知识库"}</Button>
+                        </div>
+                      </div>
+                      <div className="script-knowledge-list" id="liveScriptKnowledgeDocList">
+                        <p className="empty-state">{"暂无已上传文档，请先前往「商家知识库」上传文档。"}</p>
+                      </div>
+                      <div className="btn-row live-knowledge-actions">
+                        <Button className="btn btn-primary-soft btn-sm" id="btnLiveGenerateScript" type="button">{"AI 生成话术"}</Button>
+                      </div>
+                    </div>
+                    <p className="hint-line" id="liveScriptGenerationStatus" role="status" aria-live="polite" hidden={true}></p>
+                    <div className="form-group">
+                      <Textarea id="inpLiveScript" aria-label="循环播报稿 · 每行一段" rows={7} placeholder="选择知识库文档并点击“AI 生成话术”，也可以在这里直接编辑。" />
+                    </div>
+                    <div className="btn-row">
+                      <Button className="btn btn-primary" id="btnApplyLiveScript" type="button">应用话术</Button>
+                      <Button className="btn btn-ghost" id="btnToggleLiveVoice" type="button" aria-expanded={false} aria-controls="liveVoicePanel">音色设置与克隆</Button>
+                    </div>
+                    <p className="hint-line" id="liveScriptStatus" role="status" aria-live="polite">与“音色与话术”的播报稿同步编辑，点击应用后保存。</p>
+                    <VoiceSettingsPanel scope="live" />
+                    <div className={"form-group"}>
+                      <Label htmlFor={"inpBroadcastInterval"}>{"整轮播完后间隔（秒）"}</Label>
+                      <div className={"input-with-action"}>
+                        <Input type={"number"} id={"inpBroadcastInterval"} min={0} max={3600} step={1} defaultValue={5} aria-describedby={"broadcastIntervalHint"} />
+                        <Button className={"btn btn-primary-soft"} id={"btnApplyBroadcastInterval"} type={"button"}>{"应用间隔"}</Button>
+                      </div>
+                      <p className={"hint-line"} id={"broadcastIntervalHint"}>{"可填写 0～3600 秒；0 表示连续循环。应用后立即生效并自动保存，当前话术不会重播。"}</p>
+                    </div>
+                  </div>
+
+                  <div className={"divider"}></div>
+
+                  <div className={"live-comments-section"} id={"audienceComments"}>
+                    <div className={"card-header"}>
+                      <h2>{"可解析观众评论"}</h2>
+                      <Badge className={"badge badge-neutral"} id={"ovOcrCountBadge"}>{"0 条"}</Badge>
+                    </div>
+                    <SwitchField id={"chkCommentReplies"} label={"评论语音回复"} defaultChecked={false} />
+                    <div className={"status-banner"} id={"screenOcrStatus"}>{"等待登录抖音并连接房间。"}</div>
+                    <div className={"parsed-comments-box tall"} id={"screenParsedComments"}>
+                      <div className={"empty-state"}>{"连接房间后自动展示评论。"}</div>
+                    </div>
+                  </div>
+                </Card>
+              </div>
+            </section>
           </div>
         </div>
-
-        
-        <Card className={"card"} id={"roomConnection"}>
-          <div className={"card-header"}>
-            <h2>{"直播间连接"}</h2>
-            <Badge className={"badge badge-neutral"} id={"screenRegionBadge"}>{"未连接"}</Badge>
-          </div>
-          <div id={"accountConnection"} className={"connection-account"}>
-            <div className={"btn-row"}>
-              <Badge className={"badge badge-neutral"} id={"douyinAccountBadge"}>{"未登录"}</Badge>
-              <Button className={"btn btn-outline btn-sm"} id={"btnDouyinLogin"} type={"button"}>{"登录抖音 / 切换账号"}</Button>
-              <Button className={"btn btn-ghost btn-sm"} id={"btnRefreshDouyinAccount"} type={"button"}>{"检测账号"}</Button>
-            </div>
-            <p id={"douyinAccountText"} className={"hint-line"}>{"请先登录抖音，再连接直播间。"}</p>
-          </div>
-          <div className={"form-group"}>
-            <Label htmlFor={"inpRoomUrl"}>{"直播间链接 / 分享文字 / 数字房间号"}</Label>
-            <div className={"input-with-action"}>
-              <Input type={"text"} id={"inpRoomUrl"} placeholder={"粘贴抖音分享文字、https://live.douyin.com/... 或数字房间号"} />
-              <Button className={"btn btn-primary-soft"} id={"btnOpenRoom"} type={"button"}>{"连接直播间"}</Button>
-            </div>
-          </div>
-          <div id={"screenConnectionStatus"} className={"connection-status"}>
-            <p className={"hint-line"} id={"screenRegionText"}>{"尚未连接房间"}</p>
-            <div className={"btn-row"}>
-              <Badge className={"badge badge-neutral"} id={"screenTargetBadge"}>{"等待抖音登录"}</Badge>
-              <span className={"hint-inline"} id={"screenTargetText"}>{"登录后自动检测评论输入框"}</span>
-            </div>
-            <div className={"btn-row"}>
-              <Button className={"btn btn-outline btn-sm"} id={"btnTryOcr"} type={"button"}>{"重新检测评论区"}</Button>
-              <Button className={"btn btn-outline btn-sm"} id={"btnShowRoom"} type={"button"}>{"打开外部直播窗口"}</Button>
-              <Button className={"btn btn-ghost btn-sm"} id={"btnClearRegion"} type={"button"}>{"断开连接"}</Button>
-            </div>
-          </div>
-          <div className={"room-run-actions"} id={"roomRunActions"} aria-label={"直播运行控制"}>
-            <Button className={"btn btn-primary"} id={"btnStart"} type={"button"}>{"开始"}</Button>
-            <Button className={"btn btn-danger"} id={"btnStop"} type={"button"} title={"停止（F8）"}>{"停止"}</Button>
-          </div>
-          <p className={"hint-line"}>{"登录和扫码在独立浏览器窗口完成；请保持该窗口打开，软件会使用同一账号读取和回复评论。"}</p>
-        </Card>
-
-        <Card className={"card"} id={"audienceComments"}>
-          <div className={"card-header"}>
-            <h2>{"可解析观众评论"}</h2>
-            <Badge className={"badge badge-neutral"} id={"ovOcrCountBadge"}>{"0 条"}</Badge>
-          </div>
-          <p className={"hint-line"}>{"自动过滤系统提示和当前账号的消息，解析后的观众评论将触发回复。"}</p>
-          <div className={"status-banner"} id={"screenOcrStatus"}>{"等待登录抖音并连接房间。"}</div>
-          <div className={"parsed-comments-box tall"} id={"screenParsedComments"}>
-            <div className={"empty-state"}>{"连接房间后自动展示评论。"}</div>
-          </div>
-        </Card>
-
-        <Card className={"card"} id={"broadcastProcess"}>
-          <div className={"card-header"}>
-            <h2>{"播报过程"}</h2>
-          </div>
-          <div className={"status-banner"} id={"broadcastState"} role={"status"}>{"播报：待机"}</div>
-          <div className={"mini-log-list"} id={"overviewLogFeed"} role={"log"} aria-label={"播报记录"}>
-            <div className={"empty-state"}>{"暂无播报记录，连接直播间后点击“开始”。"}</div>
-          </div>
-        </Card>
       </section>
 
       
       <section className={"tab-panel"} id={"tab-product"}>
         <div className={"page-head"}>
           <div>
-            <h1>{"商品资料与讲解稿"}</h1>
-            <p className={"page-desc"}>{"助理会严格基于此处录入的商品信息回答观众问题，不编造未录入的价格、材质或承诺。"}</p>
+            <h1>{"音色与话术"}</h1>
           </div>
           <div className={"page-head-meta"}>
-            <Button className={"btn btn-outline"} id={"btnSaveProduct"} type={"button"}>{"保存商品资料"}</Button>
+            <Button className="btn btn-ghost" data-jump="overview" type="button">返回开播工作台</Button>{" "}
+            <Button className={"btn btn-outline"} id={"btnSaveProduct"} type={"button"}>{"保存配置"}</Button>
           </div>
         </div>
 
         <div className={"grid-12"}>
-          <div className={"col-7 stack-col"}>
-            <Card className={"card"}>
-              <div className={"card-header"}>
-                <h2>{"商品基础档案"}</h2>
-              </div>
-              <div className={"form-grid-2"}>
-                <div className={"form-group"}>
-                  <Label htmlFor={"inpProdName"}>{"商品名称 "}<span className={"req"}>{"*"}</span></Label>
-                  <Input type={"text"} id={"inpProdName"} placeholder={"例如：洁柔 Face 艺术油画抽纸"} />
-                </div>
-                <div className={"form-group"}>
-                  <Label htmlFor={"inpProdPrice"}>{"直播售价 "}<span className={"req"}>{"*"}</span></Label>
-                  <Input type={"text"} id={"inpProdPrice"} placeholder={"例如：5元/包"} />
-                </div>
-              </div>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdBrand"}>{"商品品牌"}</Label>
-                <Input type={"text"} id={"inpProdBrand"} placeholder={"例如：洁柔；无品牌可留空"} />
-              </div>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdDescription"}>{"商品描述 / 卖点"}</Label>
-                <Textarea id={"inpProdDescription"} rows={3} placeholder={"填写商品用途、特点和已确认的卖点，AI 会据此生成讲解话术"}></Textarea>
-              </div>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdSpec"}>{"规格说明"}</Label>
-                <Textarea id={"inpProdSpec"} rows={2} placeholder={"例如：4层，80抽/包，购买前请核对商品详情。"}></Textarea>
-              </div>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdMaterial"}>{"材质 / 适用范围"}</Label>
-                <Input type={"text"} id={"inpProdMaterial"} placeholder={"未核实可留空，软件不会自动编造"} />
-              </div>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdShipping"}>{"发货与运费"}</Label>
-                <Textarea id={"inpProdShipping"} rows={2} placeholder={"例如：运费及发货时间请查看商品详情页及结算页"}></Textarea>
-              </div>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdAftersales"}>{"售后说明"}</Label>
-                <Textarea id={"inpProdAftersales"} rows={3} placeholder={"填写退换货与售后引导说明"}></Textarea>
-              </div>
-            </Card>
-
+          <div className={"col-6 stack-col"}>
+            <VoiceSettingsPanel scope="product" />
           </div>
 
-          <div className={"col-5 stack-col"}>
-            <Card className={"card"}>
+          <div className={"col-6 stack-col"}>
+            <Card className={"card"} id={"scriptGenerationCard"}>
               <div className={"card-header"}>
-                <h2>{"循环语音播报稿"}</h2>
+                <h2>{"话术生成"}</h2>
                 <Badge className={"badge badge-info"} id={"segmentCountBadge"}>{"0 段"}</Badge>
+              </div>
+              <div className={"script-knowledge-box"} id={"scriptKnowledgeSection"}>
+                <div className={"script-knowledge-head"}>
+                  <span className={"sub-label"}>{"选择知识库文档"}</span>
+                  <div className={"btn-row"}>
+                    <Button className={"btn btn-ghost btn-sm"} id={"btnSelectAllDocs"} type={"button"}>{"全选"}</Button>
+                    <Button className={"btn btn-ghost btn-sm"} id={"btnClearSelectedDocs"} type={"button"}>{"清空"}</Button>
+                    <Button className={"btn btn-ghost btn-sm"} data-jump="knowledge" type="button">{"前往知识库"}</Button>
+                  </div>
+                </div>
+                <div className={"script-knowledge-list"} id={"scriptKnowledgeDocList"}>
+                  <p className={"empty-state"}>{"暂无已上传文档，请先前往「商家知识库」上传文档。"}</p>
+                </div>
               </div>
               <div className={"btn-row"}>
                 <Button className={"btn btn-primary"} id={"btnGenerateScript"} type={"button"}>{"AI 生成话术"}</Button>
               </div>
-              <p className={"hint-line"} id={"scriptGenerationStatus"} role={"status"} aria-live={"polite"}>{"填写商品名称、品牌、描述和售价后，点击生成即可自动填入话术；可继续编辑和试听。"}</p>
+              <p className={"hint-line"} id={"scriptGenerationStatus"} role={"status"} aria-live={"polite"}>{"勾选上方知识库文档后点击“AI 生成话术”，即可根据文档生成讲解话术；可继续编辑和试听。"}</p>
               <div className={"form-group"}>
-                <Label htmlFor={"inpProdPoints"}>{"每行一段，末段播完后自动从第一段循环 "}<span className={"req"}>{"*"}</span></Label>
-                <Textarea id={"inpProdPoints"} rows={7} placeholder={"点击上方“AI 生成话术”自动填写，也可以自行编辑；每行一段…"}></Textarea>
+                <Label htmlFor={"inpProdPoints"}>{"循环语音播报稿 · 每行一段，末段播完后自动从第一段循环 "}<span className={"req"}>{"*"}</span></Label>
+                <Textarea id={"inpProdPoints"} rows={8} placeholder={"选择知识库文档并点击“AI 生成话术”自动填写，也可以自行编辑；每行一段…"}></Textarea>
               </div>
               <div className={"btn-row"}>
                 <Button className={"btn btn-primary-soft"} id={"btnTrySpeech"} type={"button"}>{"试听第一段"}</Button>
@@ -209,7 +228,6 @@ export default function App() { return (<>
               </div>
               <div className={"segment-preview-list"} id={"segmentPreviewList"}></div>
             </Card>
-
           </div>
         </div>
       </section>
@@ -218,105 +236,7 @@ export default function App() { return (<>
 
 
       
-      <section className={"tab-panel"} id={"tab-voice"}>
-        <div className={"page-head"}>
-          <div>
-            <h1>{"音色与克隆"}</h1>
-          </div>
-        </div>
-        <p className={"status-banner"} id={"voiceOperationHint"} role={"status"} hidden={true}></p>
-        <Card className={"card"} id={"officialVoiceCard"}>
-          <div className={"card-header"}><h2>{"音色库"}</h2></div>
-          <div className={"voice-section-block"} id={"presetVoicesSection"}>
-            <div className={"voice-section-head"}>
-              <Badge className={"badge badge-info"} id={"presetVoiceCountBadge"}>{"0 个"}</Badge>
-            </div>
-            <div className={"preset-toolbar"}>
-              <div className={"filter-pills"} id={"presetVoiceCategoryPills"}></div>
-              <Input type={"text"} id={"inpPresetVoiceSearch"} className={"preset-search"} placeholder={"搜索音色名称、风格或语言…"} />
-            </div>
-            <div className={"table-wrap preset-table-wrap"}>
-              <Table className={"data-table"}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead style={{"width": "54px"}}>{"选择"}</TableHead>
-                    <TableHead>{"音色名称与特质"}</TableHead>
-                    <TableHead>{"适用场景"}</TableHead>
-                    <TableHead>{"支持语言"}</TableHead>
-                    <TableHead style={{"width": "104px"}}>{"官方示例"}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody id={"presetVoicesBody"}>
-                  <TableRow><TableCell colSpan={5} className={"empty-cell"}>{"正在加载 CosyVoice 官方预置音色…"}</TableCell></TableRow>
-                </TableBody>
-              </Table>
-            </div>
-          </div>
 
-          <div className={"voice-footer-bar"}>
-            <p className={"hint-inline"} id={"selectedVoiceSummary"} role={"status"}>{"请先选择一个官方音色或克隆音色"}</p>
-            <div className={"form-group inline-fixed"}>
-              <Label htmlFor={"inpCloneSpeed"}>{"播报语速 (0.5 ~ 2.0)"}</Label>
-              <Input type={"number"} id={"inpCloneSpeed"} min={"0.5"} max={"2"} step={"0.1"} />
-            </div>
-            <div className={"btn-row"}>
-              <Button className={"btn btn-outline"} id={"btnTryCloneSpeech"} data-voice-action={"try"} data-voice-kind={"preset"} type={"button"}>{"试听选中音色"}</Button>
-              <Button className={"btn btn-primary"} id={"btnUseCloneVoice"} data-voice-action={"use"} data-voice-kind={"preset"} type={"button"}>{"设为直播播报音色"}</Button>
-            </div>
-          </div>
-        </Card>
-        <Card className={"card"} id={"cloneVoiceCard"}>
-          <div className={"card-header"}><h2>{"上传文件克隆音色"}</h2></div>
-          <p className={"hint-line"}>{"上传一段清晰的人声录音，填写名称，即可创建自己的专属音色。"}</p>
-            <div className={"upload-zone"} id={"audioDropZone"}>
-              <div className={"upload-zone-row"}>
-                <Label className={"btn btn-ghost btn-sm upload-label"}>
-                  <span>{"选择音频文件"}</span>
-                  <Input type={"file"} id={"inpAudioFileUpload"} accept={".wav,.mp3,.m4a"} hidden={true} />
-                </Label>
-                <span className={"hint-inline"}>{"或将文件拖到这里"}</span>
-                <Input type={"hidden"} id={"inpRefAudioPath"} />
-              </div>
-              <div className={"hint-line"} id={"sampleInfoText"}>{"支持 WAV / MP3 / M4A，≤10 MB；建议 10～20 秒，最长 60 秒，无背景音乐。"}</div>
-            </div>
-
-            <div className={"inline-action-bar"}>
-              <div className={"form-group inline-grow"}>
-                <Label htmlFor={"inpCloneName"}>{"新音色名称"}</Label>
-                <Input type={"text"} id={"inpCloneName"} defaultValue={"我的直播音色"} maxLength={40} />
-              </div>
-              <Button className={"btn btn-primary"} id={"btnCreateClone"} type={"button"}>{"上传并创建音色"}</Button>
-              <Button className={"btn btn-outline"} id={"btnSyncVoices"} type={"button"}>{"同步已有音色"}</Button>
-            </div>
-          <div className={"divider"}></div>
-          <div className={"voice-section-block"}>
-            <div className={"voice-section-head"}>
-              <h3 className={"sub-heading"}>{"我的克隆音色"}</h3>
-              <Badge className={"badge badge-neutral"} id={"cloneVoiceCountBadge"}>{"0 个"}</Badge>
-            </div>
-            <div className={"table-wrap"}>
-              <Table className={"data-table"}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead style={{"width": "54px"}}>{"选择"}</TableHead>
-                    <TableHead>{"音色名称"}</TableHead>
-                    <TableHead>{"审核状态"}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody id={"voiceProfilesBody"}>
-                  <TableRow><TableCell colSpan={3} className={"empty-cell"}>{"暂无克隆音色，上传录音创建后会显示在这里。"}</TableCell></TableRow>
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-
-          <div className={"btn-row"}>
-            <Button className={"btn btn-ghost btn-sm"} id={"btnRefreshClone"} type={"button"}>{"刷新克隆状态"}</Button>
-            <Button className={"btn btn-outline"} id={"btnTryUploadedVoice"} data-voice-action={"try"} data-voice-kind={"clone"} type={"button"}>{"试听克隆音色"}</Button>
-            <Button className={"btn btn-primary"} id={"btnUseUploadedVoice"} data-voice-action={"use"} data-voice-kind={"clone"} type={"button"}>{"使用克隆音色播报"}</Button>
-          </div>
-        </Card>
-      </section>
 
       <section className={"tab-panel"} id={"tab-logs"}>
         <div className={"page-head"}>
@@ -360,10 +280,12 @@ export default function App() { return (<>
           </div>
         </Card>
       </section>
+      <KnowledgePanel />
     </main>
   </div>
 
   <AdminPortal />
+  <RoomView target="login" />
   <div className={"toast-stack"} id={"toastStack"} aria-live={"polite"}></div>
 
   
