@@ -4,9 +4,10 @@ import { SpeechService, validateSpeechSettings } from './speech.js'
 import { DraftNotVerified, PlaybackControl, wait } from './windows.js'
 import { RoomBrowser } from './room-browser.js'
 import { answerQuestion } from './answer.js'
+import { plainSpeechText, supportsSpeechExpressions } from './speech-tags.js'
 
 export class LiveEngine {
-  constructor(bridge, emit, { room = new RoomBrowser(), speakerFactory = (s, key) => new SpeechService(s, bridge, key), modelFactory = (s, key) => new ModelClient(s.base_url, s.model, key || process.env.LIVE_AI_API_KEY || '') } = {}) {
+  constructor(bridge, emit, { room = new RoomBrowser(), speakerFactory = (s, key) => new SpeechService(s, bridge, key), modelFactory = (s, key) => new ModelClient(s.base_url, s.model, key || process.env.LIVE_AI_API_KEY || '', s) } = {}) {
     Object.assign(this, { bridge, room, emit, speakerFactory, modelFactory, tasks: [], running: false })
   }
   async start(product, settings, key, voiceKey, startSignal, { broadcastPaused = false } = {}) {
@@ -65,6 +66,14 @@ export class LiveEngine {
   updateBroadcastScript(points) {
     this.broadcastPoints = points
   }
+  async updateKnowledgeSelection(ids) {
+    if (!this.running) return
+    this.runSettings.knowledge_doc_ids = [...ids]
+    this.commentReplyController?.abort()
+    this.broadcastPoints = ''
+    if (this.broadcastEnabled) await this.pauseBroadcast(true)
+    await this.clearPendingReplies?.(true)
+  }
   async configureRun(settings) {
     const changed = this.commentRepliesEnabled !== settings.comment_replies_enabled
     this.runSettings.speech_seconds = settings.speech_seconds
@@ -76,6 +85,7 @@ export class LiveEngine {
   }
   async pauseBroadcast(paused) {
     if (!this.running || !this.broadcastEnabled || this.stopController.signal.aborted) throw new Error('请先开始循环播报。')
+    if (!paused && !this.broadcastPoints?.trim()) throw new Error('知识库已切换，请先生成并应用新话术。')
     this.manualPaused = paused
     if (paused) {
       // Discard this round (including its interval); the next Play starts afresh.
@@ -161,6 +171,7 @@ export class LiveEngine {
     const stopped = new AbortController(), runSignal = signal
     signal = AbortSignal.any([runSignal, stopped.signal])
     let nextReply = 0, sendingPaused = false, collectingReady = false, interruption = '', answering = false
+    let expressionCooldown = 0
     const updatePriority = async () => {
       if (!replySpeaker) return
       const count = (this.commentRepliesEnabled ? pending.length : 0) + Number(answering), priority = count > 0
@@ -169,8 +180,8 @@ export class LiveEngine {
       this.commentPriority = priority
       if (changed) await this.updateBroadcastPriority()
     }
-    this.clearPendingReplies = async () => {
-      if (!this.commentRepliesEnabled) pending.length = 0
+    this.clearPendingReplies = async (clearAll = false) => {
+      if (clearAll || !this.commentRepliesEnabled) pending.length = 0
       await updatePriority()
     }
     const collect = async () => {
@@ -231,14 +242,15 @@ export class LiveEngine {
           if (replySpeaker && this.broadcastEnabled) await this.updateBroadcastPriority()
           replySignal.throwIfAborted()
           const names = [settings.own_names, this.room.account?.nickname || ''].filter(Boolean).join('\n')
-          let answer = ''
+          let answer = '', speechText = ''
           try {
-            const result = await answerQuestion({ product, question: comment.text, knowledge: this.knowledge, model, signal: replySignal })
+            const result = await answerQuestion({ product, question: comment.text, knowledge: this.knowledge, model, signal: replySignal, knowledgeDocIds: settings.knowledge_doc_ids })
             answer = result.answer
+            speechText = result.speechText || answer
             if (result.source === 'knowledge') this.emit('log', `知识库参考：${[...new Set(result.sources.map(s => s.filename))].join('、')}`)
           } catch (e) {
             if (replySignal.aborted) throw e
-            this.emit('error', e.message); answer = localAnswer(product, comment.text)
+            this.emit('error', e.message); answer = Array.isArray(settings.knowledge_doc_ids) ? '' : plainSpeechText(localAnswer(product, comment.text))
           }
           replySignal.throwIfAborted()
           if (!collectingReady) continue
@@ -268,7 +280,23 @@ export class LiveEngine {
           } else if (!replySpeaker) { this.emit('preview', `${comment.user} ← ${message}`); this.emit('comment_state', '已生成预览 · 当前未启用实际发送文字') }
           if (!skip && replySpeaker) {
             this.emit('comment_state', `正在语音回复 ${comment.user}`)
-            try { await replySpeaker.speak(mention ? `${comment.user}，${answer}` : answer, replySignal) }
+            try {
+              // Prepare both clips before speaking so synthesis does not extend
+              // the brief pause after the viewer's name.
+              const prepare = text => replySpeaker.prepare ? replySpeaker.prepare(text, replySignal) : { play: signal => replySpeaker.speak(text, signal) }
+              const greeting = await prepare(`${plainSpeechText(comment.user)}宝贝`)
+              // Keep text replies clean; discard delivery if the length guard replaced
+              // the answer, the voice lacks support, or recent replies used an effect.
+              const expressive = expressionCooldown === 0 && supportsSpeechExpressions(settings) && speechText !== answer && plainSpeechText(speechText) === answer
+              const response = await prepare(expressive ? speechText : answer)
+              replySignal.throwIfAborted()
+              await greeting.play(replySignal)
+              this.emit('comment_state', `已称呼 ${comment.user}宝贝 · 等待 0.3 秒后回答`)
+              await wait(300, replySignal)
+              this.emit('comment_state', `正在回答 ${comment.user}的问题`)
+              await response.play(replySignal)
+              expressionCooldown = expressive ? 2 : Math.max(0, expressionCooldown - 1)
+            }
             catch (error) {
               replySignal.throwIfAborted()
               skip = true

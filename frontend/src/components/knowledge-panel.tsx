@@ -11,7 +11,7 @@ export function KnowledgePanel() {
       <div className="upload-zone"><div className="upload-zone-row"><Label className="btn btn-outline upload-label" htmlFor="knowledgeFiles">选择文档</Label><Input type="file" id="knowledgeFiles" accept=".doc,.docx,.pdf,.md,.markdown" multiple hidden /><span className="hint-inline" id="knowledgeSelected">支持 Word、PDF 和 Markdown，可多选</span></div></div>
       <p className="hint-line">每份不超过 10 MB，最多 50 份。支持 .doc / .docx / .pdf / .md / .markdown；扫描版 PDF 请先做 OCR。仅上传当前商品相关资料。</p>
       <div className="btn-row"><Button id="knowledgeUpload" className="btn btn-primary" type="button">上传并解析</Button></div>
-      <p className="hint-line" id="knowledgeUploadStatus" role="status">文档在本机解析和保存，上传成功后立即用于后续检索。</p>
+      <p className="hint-line" id="knowledgeUploadStatus" role="status">文档在本机解析和保存；在话术区勾选后，用于生成话术和评论回复检索。</p>
       <p className="hint-line" id="knowledgeModelStatus" />
     </Card>
     <Card className="card">

@@ -93,7 +93,7 @@ try {
   await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('取消'))
   assert.equal(await page.locator('#inpProdPoints').inputValue(), '用户在生成期间编辑的新稿')
   await page.locator('#btnGenerateScript').click()
-  await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.startsWith('已根据所选文档生成'))
+  await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.startsWith('已根据所选文档「星河随行杯说明.md」生成'))
   await page.locator('#btnSaveProduct').click(); await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
   await page.screenshot({ path: `${output}/product.png`, animations: 'disabled' })
 

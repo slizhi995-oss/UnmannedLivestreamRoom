@@ -132,10 +132,16 @@ export class KnowledgeBase {
       return docs.filter(d => d.id !== id)
     })
   }
-  search(question, limit = 5) {
-    const query = [...new Set(terms(String(question).slice(0, 300)))]
-    if (!query.length) return []
-    return this.index.map(entry => {
+  search(question, limit = 5, documentIds) {
+    const selected = Array.isArray(documentIds) ? new Set(documentIds) : null
+    const entries = selected ? this.index.filter(entry => selected.has(entry.doc.id)) : this.index
+    const text = String(question).slice(0, 300)
+    const hints = []
+    if (/多少钱|多钱|价格|售价|几元|几块|怎么卖|啥价/.test(text)) hints.push('价格 售价 单价 元')
+    if (/包邮|邮费|运费|发货|到货|快递|配送/.test(text)) hints.push('运费 发货 配送 包邮')
+    if (/规格|尺寸|多大|多长|几支|多少支/.test(text)) hints.push('规格 尺寸 长度 数量')
+    const query = [...new Set(terms([text, ...hints].join(' ')))]
+    const ranked = entries.map(entry => {
       let score = 0, matches = 0
       for (const token of query) {
         const count = entry.counts.get(token) || 0
@@ -144,8 +150,17 @@ export class KnowledgeBase {
         const df = this.frequencies.get(token)
         score += Math.log(1 + (this.index.length - df + .5) / (df + .5)) * count * 2.2 / (count + 1.2 * (.25 + .75 * entry.length / (this.averageLength || 1)))
       }
-      return { entry, score: score * matches / query.length }
-    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, limit).map(({ entry, score }) => ({
+      return { entry, score: query.length ? score * matches / query.length : 0 }
+    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score)
+    // Short comments such as “多少钱” need the selected product's context too.
+    if (selected) {
+      const used = new Set(ranked.map(item => item.entry))
+      for (const id of selected) {
+        const entry = entries.find(item => item.doc.id === id && !used.has(item))
+        if (entry) { ranked.push({ entry, score: 0 }); used.add(entry) }
+      }
+    }
+    return ranked.slice(0, limit).map(({ entry, score }) => ({
       document_id: entry.doc.id, filename: entry.doc.filename, chunk: entry.chunk.index, page: entry.chunk.page, text: entry.chunk.text, score: Number(score.toFixed(4)),
     }))
   }

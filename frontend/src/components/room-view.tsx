@@ -33,7 +33,7 @@ export function RoomView({ target }: { target: Target }) {
       const runtime = detail.runtime || {}
       locked.current = !!(runtime.running || runtime.starting)
       setBusy(locked.current)
-      if (target === 'login' && detail.room?.account?.logged_in) {
+      if (target === 'login' && detail.room?.account?.logged_in && !['login_required', 'verification'].includes(detail.room?.status)) {
         setOpen(false); setSource(''); dialog.current?.close()
       }
     }
@@ -131,7 +131,7 @@ export function RoomView({ target }: { target: Target }) {
       </div>
     </div>
     {target === 'login' && <div className="btn-row"><button className="btn btn-primary" onClick={() => {
-      close(); window.dispatchEvent(new CustomEvent('assistant-check-account'))
+      window.dispatchEvent(new CustomEvent('assistant-check-account'))
     }}>完成登录，检测账号</button></div>}
   </>
   if (target === 'login') return <dialog ref={dialog} className="room-view-dialog" onCancel={close}><section className="room-view card">{open && content}</section></dialog>

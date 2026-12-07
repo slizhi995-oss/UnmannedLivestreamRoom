@@ -1,4 +1,5 @@
 import defaults from './defaults.json' with { type: 'json' }
+import { validatePersona } from '../../shared/host-personas.mjs'
 export const DEFAULT_PRODUCT = defaults.DEFAULT_PRODUCT
 export const DEFAULT_SETTINGS = defaults.DEFAULT_SETTINGS
 export const normalize = value => String(value).normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
@@ -103,6 +104,7 @@ export function validateProduct(product, { requireScript = true } = {}) {
   }
 }
 export function validateSettings(s, live = false) {
+  validatePersona(s)
   if (!['desktop', 'tablet'].includes(s.work_mode)) throw new Error('请选择电脑开播或平板开播模式。')
   for (const key of ['reply_audio', 'comment_replies_enabled', 'text_replies_enabled', 'broadcast_enabled', 'reply_existing', 'reply_mention']) if (typeof s[key] !== 'boolean') throw new Error(`${key} 设置无效。`)
   const limits = { poll_seconds: [2, 60], reply_seconds: [5, 600], speech_seconds: [0, 3600], comment_ttl: [30, 3600], max_reply: [20, 200], speech_rate: [-10, 10], clone_speed: [.5, 2] }

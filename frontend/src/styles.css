@@ -607,7 +607,7 @@ html, body {
   background: var(--primary-soft);
 }
 
-.script-knowledge-item input[type="checkbox"] {
+.script-knowledge-item input[type="radio"] {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
@@ -657,6 +657,11 @@ html, body {
 .live-room-preview:fullscreen img { width: 100%; height: 100%; max-height: calc(100vh - 100px); }
 .live-script-card { overflow-y: auto; gap: 12px; }
 .live-script-card .card-header { flex-wrap: wrap; }
+.live-script-card.is-voice-settings-open #broadcastIntervalSettings,
+.live-script-card.is-voice-settings-open .live-comments-divider,
+.live-script-card.is-voice-settings-open #audienceComments {
+  display: none;
+}
 .live-card-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .live-script-section, .live-comments-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .live-comments-section { flex: 1; min-height: 0; }
@@ -984,6 +989,10 @@ kbd {
 }
 
 /* Forms */
+#customPersonaFields[hidden] {
+  display: none;
+}
+
 .form-group {
   display: flex;
   flex-direction: column;

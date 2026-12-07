@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { MonitorPlay, Maximize2, Radio } from 'lucide-react'
+import { MonitorPlay, Maximize2, Radio, ExternalLink } from 'lucide-react'
+import { openRoomView } from './room-view'
 
 type RoomState = { url?: string; status?: string; message?: string }
 
@@ -12,6 +13,10 @@ export function LiveRoomPreview() {
   const [error, setError] = useState('')
   const [updated, setUpdated] = useState('')
   const [retry, setRetry] = useState(0)
+  const [opening, setOpening] = useState(false)
+  const [openError, setOpenError] = useState('')
+  const [running, setRunning] = useState(false)
+  const [loggingIn, setLoggingIn] = useState(false)
   const connected = !!room.url && !['disconnected', 'connecting'].includes(room.status || '')
 
   useEffect(() => {
@@ -19,6 +24,7 @@ export function LiveRoomPreview() {
     const state = (event: Event) => {
       const detail = (event as CustomEvent).detail
       setRoom(detail.room || {})
+      setRunning(!!(detail.runtime?.running || detail.runtime?.starting))
       if (typeof detail.runtime?.running === 'boolean') setLiveStage(detail.runtime.running)
     }
     const stage = (event: Event) => setLiveStage((event as CustomEvent).detail === 'live')
@@ -67,12 +73,52 @@ export function LiveRoomPreview() {
       <div className="btn-row">
         <span className={`badge ${source ? 'badge-success' : 'badge-neutral'}`}>{source ? '画面同步中' : connected ? '等待画面' : '未连接'}</span>
         <button className="btn btn-ghost btn-sm" disabled={!connected} onClick={() => setRetry(value => value + 1)}>刷新</button>
+        <button className="btn btn-outline btn-sm" disabled={!connected || opening} onClick={async () => {
+          setOpening(true); setOpenError('')
+          try {
+            const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
+            const response = await fetch('/api/room/show', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token }, body: '{}' })
+            const result = await response.json()
+            if (!response.ok || result.ok === false) throw new Error(result.error || '无法打开直播窗口')
+          } catch (err) { setOpenError((err as Error).message) }
+          finally { setOpening(false) }
+        }}><ExternalLink size={14} aria-hidden="true" />{opening ? '正在打开…' : '打开外部直播窗口'}</button>
         <button className="btn btn-outline btn-sm" disabled={!source} onClick={() => {
           const action = document.fullscreenElement ? document.exitFullscreen() : container.current?.requestFullscreen()
           action?.catch(() => setError('当前浏览器无法进入全屏，请使用浏览器缩放查看。'))
         }}><Maximize2 size={14} aria-hidden="true" />全屏</button>
       </div>
     </div>
+    {room.message && <p className="hint-line" role="status">{room.message}</p>}
+    {room.status === 'login_required' && <div className="btn-row">
+      <button className="btn btn-primary-soft btn-sm" disabled={loggingIn} onClick={async () => {
+        setLoggingIn(true); setOpenError('')
+        try {
+          if (running) {
+            const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
+            const response = await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token }, body: '{}' })
+            const result = await response.json()
+            if (!response.ok || result.ok === false) throw new Error(result.error || '停止运行失败，请先点击顶部停止')
+            // Stop acknowledges cancellation before every task has exited.
+            // Wait for idle so a late response cannot lock the login view again.
+            let stopped = result.state
+            for (let attempt = 0; stopped?.runtime?.running || stopped?.runtime?.starting; attempt++) {
+              if (attempt >= 100) throw new Error('仍在停止运行，请稍后再登录')
+              await new Promise(resolve => setTimeout(resolve, 100))
+              const stateResponse = await fetch('/api/state', { headers: { 'X-Assistant-Token': token }, cache: 'no-store' })
+              const current = await stateResponse.json()
+              if (!stateResponse.ok || !current.state) throw new Error(current.error || '无法确认停止状态')
+              stopped = current.state
+            }
+            if (stopped) window.dispatchEvent(new CustomEvent('assistant-room-state', { detail: stopped }))
+          }
+          openRoomView('login')
+        } catch (err) { setOpenError((err as Error).message) }
+        finally { setLoggingIn(false) }
+      }}>{running ? '停止并登录当前直播页' : '登录当前直播页'}</button>
+      <span className="hint-line">请在当前直播页完成登录，登录后再开始运行。</span>
+    </div>}
+    {openError && <p className="hint-line" role="alert">{openError}</p>}
     <div className="live-preview-screen">
       {source ? <img src={source} alt="已连接抖音直播间的完整页面画面" /> : <div className="live-preview-empty">
         <MonitorPlay size={42} strokeWidth={1.3} aria-hidden="true" />

@@ -36,7 +36,9 @@ export class RoomBrowser extends EventEmitter {
   async createContext() {
     if (this.contextFactory) return this.contextFactory()
     const directory = join(dataDir(), 'room-browser-profile'); await mkdir(directory, { recursive: true })
-    const options = { headless: true, viewport: { width: 1280, height: 800 }, locale: 'zh-CN', args: ['--mute-audio'], timeout: 20000 }
+    // The external window and the embedded preview must expose the same page.
+    // bringToFront() cannot show a browser launched in headless mode.
+    const options = { headless: false, viewport: { width: 1280, height: 800 }, locale: 'zh-CN', args: ['--mute-audio'], timeout: 20000 }
     for (const channel of ['msedge', 'chrome', undefined]) {
       try { return await chromium.launchPersistentContext(directory, { ...options, ...(channel ? { channel } : {}) }) }
       catch (error) {
@@ -110,9 +112,9 @@ export class RoomBrowser extends EventEmitter {
   }
   async login(signal) {
     await this.ensureContext(signal)
-    // If the live page itself requires sign-in, show that page so the user
-    // restores the session that actually owns the comment composer.
-    const liveLogin = this.page && !this.page.isClosed() && this.info.status === 'login_required'
+    // Once a room is open, sign in on that exact page, even if its login
+    // prompt has not yet been detected. Do not create another live session.
+    const liveLogin = this.page && !this.page.isClosed() && desktopRoomUrl(this.page.url())
     const page = liveLogin ? this.page : this.accountPage && !this.accountPage.isClosed() ? this.accountPage : await this.context.newPage()
     if (!liveLogin) {
       this.accountPage = page
@@ -132,6 +134,7 @@ export class RoomBrowser extends EventEmitter {
       const snapshot = await abortable(page.evaluate(() => window.__liveAssistantRoom?.snapshot() || null), signal)
       this.acceptPageSnapshot(page, snapshot)
     }
+    if (this.page && !this.page.isClosed()) await this.inspect(signal)
     return this.state()
   }
   async connect(value, signal) {
@@ -197,7 +200,7 @@ export class RoomBrowser extends EventEmitter {
   viewPage(target = 'room') {
     if (!['room', 'login'].includes(target)) throw new Error('无效的页面类型。')
     const page = target === 'login'
-      ? (this.info.status === 'login_required' && this.page && !this.page.isClosed() ? this.page : this.accountPage)
+      ? (this.page && !this.page.isClosed() && desktopRoomUrl(this.page.url()) ? this.page : this.accountPage)
       : this.page
     if (!page || page.isClosed()) throw new Error(target === 'login' ? '请先点击登录抖音。' : '请先连接直播间。')
     const url = new URL(page.url())

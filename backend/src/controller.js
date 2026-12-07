@@ -13,6 +13,7 @@ import { CosyVoiceClient, MODELS, SpeechService, inspectSample, validateApiBase,
 import { dataDir, loadConfig, saveConfig } from './storage.js'
 import { KnowledgeBase } from './knowledge.js'
 import { answerQuestion } from './answer.js'
+import { validatePersona } from '../../shared/host-personas.mjs'
 
 const hashPassword = (password, salt = randomBytes(16).toString('hex')) => ({
   salt,
@@ -61,6 +62,12 @@ export class AssistantController extends EventEmitter {
     let warning = ''
     try { Object.assign(this, await loadConfig()) }
     catch (e) { this.product = structuredClone(DEFAULT_PRODUCT); this.settings = structuredClone(DEFAULT_SETTINGS); this.admin = null; warning = `配置读取失败，已使用默认值：${e.message}` }
+    const storedIds = this.settings.knowledge_doc_ids
+    if (!Array.isArray(storedIds) || storedIds.length > 1 || storedIds.some(id => !this.knowledge.documents.some(doc => doc.id === id))) {
+      this.settings.knowledge_doc_ids = []
+      this.product.points = ''
+      warning = '原知识库选择已失效或包含多份文档，请重新选择一份当前商品文档并生成话术。'
+    }
     if (!this.admin?.password_hash || !this.admin?.password_salt) {
       const { salt, hash } = hashPassword(process.env.LIVE_ADMIN_PASSWORD || 'admin123')
       this.admin = { username: 'admin', password_salt: salt, password_hash: hash }
@@ -187,10 +194,33 @@ export class AssistantController extends EventEmitter {
     this.notify()
   }
   assertIdle() { if (this.engine.running || this.jobs || this.selecting || this.starting) throw new Error('请先停止运行，或等待当前操作结束。') }
+  knowledgeIds(value) {
+    if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !id)) throw new Error('知识库选择无效，请重新勾选文档。')
+    const ids = [...new Set(value)]
+    if (this.knowledge.getDocumentsByIds(ids).length !== ids.length) throw new Error('所选知识库文档不存在或已删除，请重新选择。')
+    if (ids.length > 1) throw new Error('每次只能选择一份当前商品文档，请重新选择，避免混入其他商品。')
+    return ids
+  }
+  async selectKnowledge(value) {
+    const ids = this.knowledgeIds(value)
+    if (JSON.stringify([...ids].sort()) === JSON.stringify([...(this.settings.knowledge_doc_ids || [])].sort())) return
+    if (this.starting || this.selecting) throw new Error('请等待当前准备操作完成后再切换知识库。')
+    this.jobController?.abort()
+    // Publish the new scope and cancel old replies before awaiting disk or playback.
+    this.settings.knowledge_doc_ids = ids
+    this.product.points = ''
+    this.preview = { answer: '', source: '' }
+    await this.engine.updateKnowledgeSelection(ids)
+    await this.save({ product: this.product, settings: this.settings, key: this.key, voiceKey: this.voiceKey })
+    this.notify()
+  }
   async parse(body, { requireScript = true } = {}) {
     const product = structuredClone(this.product), settings = structuredClone(this.settings)
     for (const key of Object.keys(product)) if (key in (body.product || {})) product[key] = String(body.product[key]).trim()
     const incoming = body.settings || {}
+    validatePersona({ ...settings, ...Object.fromEntries(['host_persona', 'host_persona_prompt'].filter(key => key in incoming).map(key => [key, incoming[key]])) })
+    for (const key of ['host_persona', 'host_persona_prompt']) if (key in incoming) settings[key] = incoming[key].trim()
+    if ('knowledge_doc_ids' in body || 'knowledge_doc_ids' in incoming) settings.knowledge_doc_ids = this.knowledgeIds(body.knowledge_doc_ids ?? incoming.knowledge_doc_ids)
     for (const key of stringKeys) if (key in incoming) settings[key] = String(incoming[key]).trim()
     for (const key of boolKeys) if (key in incoming) { if (typeof incoming[key] !== 'boolean') throw new Error(`${key} 设置无效。`); settings[key] = incoming[key] }
     for (const key of intKeys) if (key in incoming) {
@@ -276,30 +306,42 @@ export class AssistantController extends EventEmitter {
     }
     if (path === '/api/knowledge/delete') {
       await this.knowledge.remove(String(body.id || ''))
+      if (this.settings.knowledge_doc_ids?.includes(String(body.id))) await this.selectKnowledge(this.settings.knowledge_doc_ids.filter(id => id !== String(body.id)))
       this.notify(); return stateResult()
+    }
+    if (path === '/api/knowledge/select') {
+      await this.selectKnowledge(body.knowledge_doc_ids)
+      return stateResult()
     }
     if (path === '/api/knowledge/search') {
       const question = String(body.question || '').trim()
       if (!question) throw new Error('请输入要检索的问题。')
-      return { sources: this.knowledge.search(question) }
+      return { sources: this.knowledge.search(question, 5, this.settings.knowledge_doc_ids) }
     }
     if (path === '/api/knowledge/ask') {
       const question = String(body.question || '').trim()
       if (!question) throw new Error('请输入要测试的问题。')
-      const model = this.settings.base_url && this.settings.model ? new ModelClient(this.settings.base_url, this.settings.model, this.key || process.env.LIVE_AI_API_KEY || '') : null
-      const result = await this.job(signal => answerQuestion({ product: this.product, question, knowledge: this.knowledge, model, signal }))
+      const model = this.settings.base_url && this.settings.model ? new ModelClient(this.settings.base_url, this.settings.model, this.key || process.env.LIVE_AI_API_KEY || '', this.settings) : null
+      const result = await this.job(signal => answerQuestion({ product: this.product, question, knowledge: this.knowledge, model, signal, knowledgeDocIds: this.settings.knowledge_doc_ids }))
       return stateResult({ ...result, answer: result.answer ? trimReply(result.answer, this.settings.max_reply) : model ? '现有资料不足以回答，请补充相关文档。' : '请先在 Admin 管理后台配置 AI 模型，再使用知识库生成回答。', passed: !!result.answer })
     }
     if (path === '/api/generate-script') {
-      const docIds = Array.isArray(body.knowledge_doc_ids) ? body.knowledge_doc_ids.map(String).filter(Boolean) : []
-      const documents = docIds.length ? this.knowledge.getDocumentsByIds(docIds) : []
-      if (docIds.length && !documents.length) throw new Error('所选知识库文档不存在或已删除，请重新选择。')
+      const docIds = this.knowledgeIds(body.knowledge_doc_ids ?? this.settings.knowledge_doc_ids)
+      if (!docIds.length) throw new Error('请先勾选至少一份知识库文档，再生成话术。')
+      const documents = this.knowledge.getDocumentsByIds(docIds)
       const { product, settings, key } = await this.parse(body, { requireScript: false })
       if (!settings.base_url || !settings.model) throw new Error('请先在 Admin 管理后台配置 AI 模型地址和模型名称，再生成话术。')
-      const result = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '').generateScript(product, signal, documents), { allowWhileRunning: true })
+      const result = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '', settings).generateScript(product, signal, documents), { allowWhileRunning: true })
       // Return a draft. The browser applies it only if its source fields are unchanged.
       // Existing saved scripts stay intact until the user saves the resulting form.
-      return stateResult(result)
+      this.record('log', `话术生成依据：${documents[0].filename}`)
+      return stateResult({ ...result, knowledge_doc_ids: docIds, source_documents: documents.map(({ id, filename }) => ({ id, filename })) })
+    }
+    if (path === '/api/persona') {
+      this.assertIdle()
+      const settings = Object.fromEntries(['host_persona', 'host_persona_prompt'].filter(key => key in body).map(key => [key, body[key]]))
+      await this.save(await this.parse({ settings }, { requireScript: false }))
+      return stateResult()
     }
     if (path === '/api/save') { this.assertIdle(); await this.save(await this.parse(body)); return stateResult() }
     if (path === '/api/start') {
@@ -322,7 +364,8 @@ export class AssistantController extends EventEmitter {
       if (typeof body.points !== 'string' || !body.points.trim()) throw new Error('请至少填写一段播报话术。')
       const product = { ...this.product, points: body.points.trim() }
       validateProduct(product)
-      // Only persist the script. Unrelated product/voice drafts in the UI stay local.
+      const ids = this.knowledgeIds(body.knowledge_doc_ids ?? this.settings.knowledge_doc_ids)
+      if (JSON.stringify([...ids].sort()) !== JSON.stringify([...this.settings.knowledge_doc_ids].sort())) throw new Error('知识库选择已改变，请重新生成后应用话术。')
       await this.save({ product, settings: this.settings, key: this.key, voiceKey: this.voiceKey })
       this.engine.updateBroadcastScript(product.points)
       this.notify()
@@ -402,8 +445,8 @@ export class AssistantController extends EventEmitter {
       const { product, settings, key } = await this.parse(body)
       const question = path === '/api/try-model' ? '请告诉我这个商品是什么、多少钱。' : String(body.question || '').trim()
       if (!question) throw new Error('请先输入评论。')
-      const model = path === '/api/try-model' || (settings.base_url && settings.model) ? new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '') : null
-      const result = await this.job(signal => answerQuestion({ product, question, knowledge: this.knowledge, model, signal, forceModel: path === '/api/try-model' }))
+      const model = path === '/api/try-model' || (settings.base_url && settings.model) ? new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '', settings) : null
+      const result = await this.job(signal => answerQuestion({ product, question, knowledge: this.knowledge, model, signal, knowledgeDocIds: settings.knowledge_doc_ids, forceModel: path === '/api/try-model' }))
       let { answer, source } = result
       const passed = !!answer
       answer = answer ? trimReply(answer, settings.max_reply) : path === '/api/try-model' ? '接口已返回，但回答未通过校验。' : '资料不足，本条跳过。可以补充常见问答或配置 AI 接口。'
@@ -540,8 +583,8 @@ export class AssistantController extends EventEmitter {
       const question = path === '/api/admin/try-model' ? '请告诉我这个商品是什么、多少钱。' : String(body.question || '').trim()
       if (!question) throw new Error('请先输入测试评论。')
       if (path === '/api/admin/try-model' && (!effectiveBase || !effectiveModel)) throw new Error('请先选择模型提供商并填写 API 基础地址和模型名称。')
-      const client = effectiveBase && effectiveModel ? new ModelClient(effectiveBase, effectiveModel, effectiveKey || process.env.LIVE_AI_API_KEY || '') : null
-      const result = await this.job(signal => answerQuestion({ product: this.product, question, knowledge: this.knowledge, model: client, signal, forceModel: path === '/api/admin/try-model' }))
+      const client = effectiveBase && effectiveModel ? new ModelClient(effectiveBase, effectiveModel, effectiveKey || process.env.LIVE_AI_API_KEY || '', this.settings) : null
+      const result = await this.job(signal => answerQuestion({ product: this.product, question, knowledge: this.knowledge, model: client, signal, knowledgeDocIds: this.settings.knowledge_doc_ids, forceModel: path === '/api/admin/try-model' }))
       let { answer, source } = result
       const passed = !!answer
       answer = answer ? trimReply(answer, this.settings.max_reply) : path === '/api/admin/try-model' ? '接口已返回，但回答未通过校验。' : '资料不足，本条跳过。可以补充常见问答或检查模型配置。'

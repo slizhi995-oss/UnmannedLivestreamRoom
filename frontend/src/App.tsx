@@ -11,6 +11,7 @@ import { KnowledgePanel } from "@/components/knowledge-panel"
 import { LiveRoomPreview } from "@/components/live-room-preview"
 import { RoomView } from "@/components/room-view"
 import { VoiceSettingsPanel } from "@/components/voice-settings-panel"
+import { PersonaSettingsPanel } from "@/components/persona-settings-panel"
 
 export default function App() { return (<>
 
@@ -123,10 +124,10 @@ export default function App() { return (<>
                       />
                     </div>
                     <div className="script-knowledge-box live-knowledge-box" id="liveScriptKnowledgeSection">
+                      <p className="hint-line" id="liveHostPersonaSummary">当前人设：通用带货主播。可停止运行后前往“音色与话术”设置。</p>
                       <div className="script-knowledge-head">
-                        <span className="sub-label">{"选择知识库文档"}</span>
+                        <span className="sub-label">{"选择当前商品文档"}</span>
                         <div className="btn-row">
-                          <Button className="btn btn-ghost btn-sm" id="btnLiveSelectAllDocs" type="button">{"全选"}</Button>
                           <Button className="btn btn-ghost btn-sm" id="btnLiveClearSelectedDocs" type="button">{"清空"}</Button>
                           <Button className="btn btn-ghost btn-sm" data-jump="knowledge" type="button">{"前往知识库"}</Button>
                         </div>
@@ -134,6 +135,7 @@ export default function App() { return (<>
                       <div className="script-knowledge-list" id="liveScriptKnowledgeDocList">
                         <p className="empty-state">{"暂无已上传文档，请先前往「商家知识库」上传文档。"}</p>
                       </div>
+                      <p className="hint-line" id="liveScriptKnowledgeSelection" role="status">当前未选择商品文档；每次只使用一份文档。</p>
                       <div className="btn-row live-knowledge-actions">
                         <Button className="btn btn-primary-soft btn-sm" id="btnLiveGenerateScript" type="button">{"AI 生成话术"}</Button>
                       </div>
@@ -148,7 +150,7 @@ export default function App() { return (<>
                     </div>
                     <p className="hint-line" id="liveScriptStatus" role="status" aria-live="polite">与“音色与话术”的播报稿同步编辑，点击应用后保存。</p>
                     <VoiceSettingsPanel scope="live" />
-                    <div className={"form-group"}>
+                    <div className={"form-group"} id="broadcastIntervalSettings">
                       <Label htmlFor={"inpBroadcastInterval"}>{"整轮播完后间隔（秒）"}</Label>
                       <div className={"input-with-action"}>
                         <Input type={"number"} id={"inpBroadcastInterval"} min={0} max={3600} step={1} defaultValue={5} aria-describedby={"broadcastIntervalHint"} />
@@ -158,7 +160,7 @@ export default function App() { return (<>
                     </div>
                   </div>
 
-                  <div className={"divider"}></div>
+                  <div className="divider live-comments-divider"></div>
 
                   <div className={"live-comments-section"} id={"audienceComments"}>
                     <div className={"card-header"}>
@@ -166,6 +168,7 @@ export default function App() { return (<>
                       <Badge className={"badge badge-neutral"} id={"ovOcrCountBadge"}>{"0 条"}</Badge>
                     </div>
                     <SwitchField id={"chkCommentReplies"} label={"评论语音回复"} defaultChecked={false} />
+                    <p className="hint-line" id="commentReplyStatus" role="status" aria-live="polite">语音回复已关闭，继续读取评论。</p>
                     <div className={"status-banner"} id={"screenOcrStatus"}>{"等待登录抖音并连接房间。"}</div>
                     <div className={"parsed-comments-box tall"} id={"screenParsedComments"}>
                       <div className={"empty-state"}>{"连接房间后自动展示评论。"}</div>
@@ -192,6 +195,7 @@ export default function App() { return (<>
 
         <div className={"grid-12"}>
           <div className={"col-6 stack-col"}>
+            <PersonaSettingsPanel />
             <VoiceSettingsPanel scope="product" />
           </div>
 
@@ -203,9 +207,8 @@ export default function App() { return (<>
               </div>
               <div className={"script-knowledge-box"} id={"scriptKnowledgeSection"}>
                 <div className={"script-knowledge-head"}>
-                  <span className={"sub-label"}>{"选择知识库文档"}</span>
+                  <span className={"sub-label"}>{"选择当前商品文档"}</span>
                   <div className={"btn-row"}>
-                    <Button className={"btn btn-ghost btn-sm"} id={"btnSelectAllDocs"} type={"button"}>{"全选"}</Button>
                     <Button className={"btn btn-ghost btn-sm"} id={"btnClearSelectedDocs"} type={"button"}>{"清空"}</Button>
                     <Button className={"btn btn-ghost btn-sm"} data-jump="knowledge" type="button">{"前往知识库"}</Button>
                   </div>
@@ -213,11 +216,12 @@ export default function App() { return (<>
                 <div className={"script-knowledge-list"} id={"scriptKnowledgeDocList"}>
                   <p className={"empty-state"}>{"暂无已上传文档，请先前往「商家知识库」上传文档。"}</p>
                 </div>
+                <p className="hint-line" id="scriptKnowledgeSelection" role="status">当前未选择商品文档；每次只使用一份文档。</p>
               </div>
               <div className={"btn-row"}>
                 <Button className={"btn btn-primary"} id={"btnGenerateScript"} type={"button"}>{"AI 生成话术"}</Button>
               </div>
-              <p className={"hint-line"} id={"scriptGenerationStatus"} role={"status"} aria-live={"polite"}>{"勾选上方知识库文档后点击“AI 生成话术”，即可根据文档生成讲解话术；可继续编辑和试听。"}</p>
+              <p className={"hint-line"} id={"scriptGenerationStatus"} role={"status"} aria-live={"polite"}>{"选择当前商品文档后，AI 生成简短、自然的产品介绍；具体问题在评论提问时检索文档回答。"}</p>
               <div className={"form-group"}>
                 <Label htmlFor={"inpProdPoints"}>{"循环语音播报稿 · 每行一段，末段播完后自动从第一段循环 "}<span className={"req"}>{"*"}</span></Label>
                 <Textarea id={"inpProdPoints"} rows={8} placeholder={"选择知识库文档并点击“AI 生成话术”自动填写，也可以自行编辑；每行一段…"}></Textarea>

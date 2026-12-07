@@ -12,6 +12,9 @@
     "faq": "多少钱|本场售价5元/包，请核对下单页金额。\n几层|4层，80抽/包，请核对商品详情。"
   },
   "DEFAULT_SETTINGS": {
+    "host_persona": "general",
+    "host_persona_prompt": "",
+    "knowledge_doc_ids": [],
     "work_mode": "desktop",
     "reply_audio": true,
     "comment_replies_enabled": false,

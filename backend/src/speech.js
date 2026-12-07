@@ -5,10 +5,11 @@ import { fetchJson, readLimited } from './network.js'
 import { dataDir } from './storage.js'
 import { wait } from './windows.js'
 import { findPresetVoice } from './cosyvoice-voices.js'
+import { compileSpeechDelivery, plainSpeechText } from './speech-tags.js'
 export const MODELS = ['cosyvoice-v3-flash', 'cosyvoice-v3.5-flash', 'cosyvoice-v3-plus', 'cosyvoice-v3.5-plus']
 const MAX_SAMPLE = 10 * 1024 * 1024, MAX_PCM = 20 * 1024 * 1024, MAX_ROUND_PCM = 150 * 1024 * 1024
 const hash = value => createHash('sha256').update(value).digest('hex')
-export const SPEECH_STYLE = Object.freeze({ language_hints: ['zh'], seed: 42, pitch: 1, instruction: '请使用标准普通话，以自然平稳的语气、统一的音色和语速朗读。' })
+export const SPEECH_STYLE = Object.freeze({ language_hints: ['zh'], seed: 42, pitch: 1, instruction: '请使用标准普通话，以亲切热情、自然有活力的带货主播语气朗读，节奏明快、重点清晰，保持统一的音色和语速，不喊叫、不刻意拖长停顿。' })
 const speechStyle = (model, preset = null) => {
   if (preset) return { language_hints: [preset.lang_hint || 'zh'], seed: SPEECH_STYLE.seed, pitch: SPEECH_STYLE.pitch }
   return model === 'cosyvoice-v3-plus' ? { language_hints: SPEECH_STYLE.language_hints, seed: SPEECH_STYLE.seed, pitch: SPEECH_STYLE.pitch } : SPEECH_STYLE
@@ -105,8 +106,13 @@ export class CosyVoiceClient {
   }
   async synthesize(text, id, speed = 1, signal, preset = undefined) {
     if (!text.trim() || [...text].length > 2000 || speed < .5 || speed > 2) throw new Error('合成文字或 CosyVoice 语速无效。')
-    const style = speechStyle(this.model, preset === undefined ? findPresetVoice(id) : preset)
-    const result = await this.post('/services/audio/tts/SpeechSynthesizer', { model: this.model, input: { text, voice: id, format: 'pcm', sample_rate: 24000, rate: speed, ...style } }, signal)
+    const selectedPreset = preset === undefined ? findPresetVoice(id) : preset
+    const style = speechStyle(this.model, selectedPreset)
+    const delivery = compileSpeechDelivery(text, this.model, selectedPreset)
+    if (!delivery.text) throw new Error('播报话术不能为空。')
+    const input = { text: delivery.text, voice: id, format: 'pcm', sample_rate: 24000, rate: speed, ...style }
+    if (delivery.instruction) input.instruction = [style.instruction, delivery.instruction].filter(Boolean).join(' ')
+    const result = await this.post('/services/audio/tts/SpeechSynthesizer', { model: this.model, input }, signal)
     signal?.throwIfAborted()
     if (result.output?.finish_reason !== 'stop') throw new Error('语音尚未完整生成，请稍后重试。')
     const url = new URL(result.output?.audio?.url || '')
@@ -165,10 +171,10 @@ export class SpeechService {
   async prepare(text, signal) {
     signal?.throwIfAborted()
     const s = this.settings
-    if (!text.trim()) throw new Error('播报话术不能为空。')
-    if (!this.client) return { play: (signal, control) => this.bridge.speak(text, s.voice, s.speech_rate, signal, control) }
+    if (!plainSpeechText(text)) throw new Error('播报话术不能为空。')
+    if (!this.client) return { play: (signal, control) => this.bridge.speak(plainSpeechText(text), s.voice, s.speech_rate, signal, control) }
     if (!this.ready) { await this.client.waitReady(s.clone_voice_id, signal); this.ready = true }
-    const base = { endpoint: this.client.base, model: this.client.model, voice_id: s.clone_voice_id, speed: s.clone_speed, style: speechStyle(this.client.model, this.preset) }
+    const base = { endpoint: this.client.base, model: this.client.model, voice_id: s.clone_voice_id, speed: s.clone_speed, style: speechStyle(this.client.model, this.preset), delivery_version: 1 }
     const path = await this.cache.getOrCreate({ ...base, text, format: 'pcm24k-whole-round-v1' }, async () => {
       const remaining = [...text], chunks = []
       let bytes = 0

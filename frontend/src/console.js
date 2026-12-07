@@ -2,6 +2,7 @@ import { createAdminController } from './admin-controller'
 import { createKnowledgeController } from './knowledge-controller'
 import { openRoomView } from './components/room-view'
 import { COSYVOICE_PRESET_CATEGORIES, COSYVOICE_PRESET_VOICES, findPresetVoice } from '../../shared/cosyvoice-voices.mjs'
+import { HOST_PERSONAS, validatePersona } from '../../shared/host-personas.mjs'
 
 export function initializeConsole() {
   "use strict";
@@ -43,6 +44,11 @@ export function initializeConsole() {
   let enteredDocFullscreen = false;
   let selectedKnowledgeDocIds = new Set();
   let lastKnowledgeDocsKey = "";
+  let knowledgeSelectionRevision = 0;
+  let knowledgeSelectionPending = 0;
+  let knowledgeSelectionQueue = Promise.resolve();
+  let knowledgeSelectionError = null;
+  let knowledgeSelectionKey = "[]";
 
   const $ = (id) => document.getElementById(id);
   const qsa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -174,7 +180,7 @@ export function initializeConsole() {
       const res = await apiPost("/api/douyin/login");
       if (fromWelcome) welcomePhase = "waiting";
       renderRuntimeState(res.state);
-      if (!res.room?.account?.logged_in) {
+      if (!res.room?.account?.logged_in || res.room?.status === 'login_required') {
         openRoomView("login");
       }
       if (!fromWelcome) showToast(res.room.account.message, res.room.account.logged_in ? "success" : "info", 6500);
@@ -353,6 +359,7 @@ export function initializeConsole() {
     const baseProduct = serverState?.product || {};
 
     const payload = {
+      knowledge_doc_ids: [...selectedKnowledgeDocIds],
       product: {
         name: baseProduct.name || "直播商品",
         brand: baseProduct.brand || "",
@@ -366,6 +373,7 @@ export function initializeConsole() {
         faq: baseProduct.faq || "",
       },
       settings: {
+        ...collectPersona(),
         broadcast_enabled: true,
         reply_audio: true,
         comment_replies_enabled: $("chkCommentReplies").checked,
@@ -391,6 +399,14 @@ export function initializeConsole() {
   function hydrateForm(state) {
     const p = state.product;
     const s = state.settings;
+    $("selHostPersona").value = s.host_persona || "general";
+    $("inpHostPersonaPrompt").value = s.host_persona_prompt || "";
+    renderPersonaFields();
+    if (!knowledgeSelectionPending) {
+      selectedKnowledgeDocIds = new Set(s.knowledge_doc_ids || []);
+      knowledgeSelectionKey = JSON.stringify([...selectedKnowledgeDocIds].sort());
+      syncKnowledgeDocSelection();
+    }
 
     $("inpRoomUrl").value = s.room_url || "";
     if (!runtimeSettingsPending) $("chkCommentReplies").checked = Boolean(s.comment_replies_enabled);
@@ -407,9 +423,19 @@ export function initializeConsole() {
     setDirty(false);
   }
 
+  function collectPersona() {
+    return { host_persona: $("selHostPersona").value, host_persona_prompt: $("inpHostPersonaPrompt").value.trim() };
+  }
+
+  function renderPersonaFields() {
+    const id = $("selHostPersona").value;
+    $("customPersonaFields").hidden = id !== "custom";
+    $("hostPersonaDescription").textContent = HOST_PERSONAS.find(persona => persona.id === id)?.description || "自行编写提示词，设定主播的角色定位和表达风格。";
+  }
+
   const KNOWLEDGE_DOC_TARGETS = [
-    { listId: "scriptKnowledgeDocList", inputName: "script_knowledge_doc", selectAllId: "btnSelectAllDocs", clearId: "btnClearSelectedDocs" },
-    { listId: "liveScriptKnowledgeDocList", inputName: "live_script_knowledge_doc", selectAllId: "btnLiveSelectAllDocs", clearId: "btnLiveClearSelectedDocs" },
+    { listId: "scriptKnowledgeDocList", inputName: "script_knowledge_doc", selectionId: "scriptKnowledgeSelection", clearId: "btnClearSelectedDocs" },
+    { listId: "liveScriptKnowledgeDocList", inputName: "live_script_knowledge_doc", selectionId: "liveScriptKnowledgeSelection", clearId: "btnLiveClearSelectedDocs" },
   ];
 
   const VOICE_TARGETS = [
@@ -473,15 +499,54 @@ export function initializeConsole() {
   function syncKnowledgeDocSelection(hasDocs) {
     for (const target of KNOWLEDGE_DOC_TARGETS) {
       const container = $(target.listId);
-      const selectAllBtn = $(target.selectAllId);
       const clearBtn = $(target.clearId);
-      if (selectAllBtn && typeof hasDocs === "boolean") selectAllBtn.disabled = !hasDocs;
       if (clearBtn) clearBtn.disabled = (typeof hasDocs === "boolean" && !hasDocs) || !selectedKnowledgeDocIds.size;
+      const names = (serverState?.knowledge?.documents || []).filter(doc => selectedKnowledgeDocIds.has(doc.id)).map(doc => doc.filename);
+      if ($(target.selectionId)) $(target.selectionId).textContent = names.length === 1 ? `当前商品文档：${names[0]}。话术和评论回复仅使用此文档。` : names.length > 1 ? "旧版选择包含多份文档，请重新选择当前商品，避免混入其他商品。" : "当前未选择商品文档；每次只使用一份文档。";
       if (!container) continue;
       qsa(`input[name="${target.inputName}"]`, container).forEach((cb) => {
         cb.checked = selectedKnowledgeDocIds.has(cb.value);
         cb.closest(".script-knowledge-item")?.classList.toggle("selected", cb.checked);
       });
+    }
+  }
+
+  function knowledgeSelectionChanged() {
+    const ids = [...selectedKnowledgeDocIds];
+    const key = JSON.stringify([...ids].sort());
+    if (key === knowledgeSelectionKey) return;
+    knowledgeSelectionKey = key;
+    knowledgeSelectionRevision++;
+    // The old draft belongs to the previous product, including manually edited copies.
+    $("inpProdPoints").value = "";
+    updateSegmentPreview();
+    setDirty(true);
+    syncKnowledgeDocSelection();
+    setScriptGenerationStatus(ids.length ? "知识库已切换，请点击“AI 生成话术”；评论将检索当前勾选文档。" : "尚未选择知识库，商品评论回复已暂停，请勾选文档。" );
+    knowledgeSelectionPending++;
+    knowledgeSelectionQueue = knowledgeSelectionQueue.then(async () => {
+      try {
+        const res = await apiPost("/api/knowledge/select", { knowledge_doc_ids: ids });
+        knowledgeSelectionError = null;
+        renderRuntimeState(res.state);
+      } catch (error) {
+        knowledgeSelectionError = error;
+        setScriptGenerationStatus(`知识库切换未完成：${error.message}`);
+        showToast(error.message, "error");
+      } finally {
+        knowledgeSelectionPending--;
+        if (serverState) renderRuntimeState(serverState);
+      }
+    });
+    if (serverState) renderRuntimeState(serverState);
+  }
+
+  async function ensureKnowledgeSelection() {
+    await knowledgeSelectionQueue;
+    if (knowledgeSelectionError) {
+      const res = await apiPost("/api/knowledge/select", { knowledge_doc_ids: [...selectedKnowledgeDocIds] });
+      knowledgeSelectionError = null;
+      renderRuntimeState(res.state);
     }
   }
 
@@ -511,13 +576,13 @@ export function initializeConsole() {
         const label = document.createElement("label");
         label.className = `script-knowledge-item${selectedKnowledgeDocIds.has(doc.id) ? " selected" : ""}`;
         const cb = document.createElement("input");
-        cb.type = "checkbox";
+        cb.type = "radio";
         cb.name = target.inputName;
         cb.value = doc.id;
         cb.checked = selectedKnowledgeDocIds.has(doc.id);
         cb.addEventListener("change", () => {
-          if (cb.checked) selectedKnowledgeDocIds.add(doc.id);
-          else selectedKnowledgeDocIds.delete(doc.id);
+          if (cb.checked) selectedKnowledgeDocIds = new Set([doc.id]);
+          knowledgeSelectionChanged();
           syncKnowledgeDocSelection(docs.length > 0);
         });
         const info = document.createElement("span");
@@ -543,24 +608,26 @@ export function initializeConsole() {
     renderScriptKnowledgeDocs(state.knowledge?.documents || []);
     const rt = state.runtime || {};
     const s = state.settings || {};
+    $("liveHostPersonaSummary").textContent = `当前人设：${HOST_PERSONAS.find(persona => persona.id === (s.host_persona || "general"))?.name || "自定义人设"}。可停止运行后前往“音色与话术”设置。`;
     const c = state.counts || {};
 
     // Runtime actions
-    const busy = !!(rt.running || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating);
+    const busy = !!(rt.running || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending);
     if (rt.running && !wasRunning) switchWorkspaceStage("live");
     else if (!rt.running && !rt.starting && wasRunning) switchWorkspaceStage("prepare");
     wasRunning = !!rt.running;
     $("workspaceRunBadge").textContent = rt.running ? "助理运行中" : rt.starting ? "正在准备…" : "助理未运行";
     $("workspaceRunBadge").className = `badge ${rt.running ? "badge-success" : "badge-neutral"}`;
-    $("btnApplyLiveScript").disabled = !!(liveScriptPending || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating);
+    $("btnApplyLiveScript").disabled = !!(liveScriptPending || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending);
     if (!liveScriptPending) {
       const scriptDirty = $("inpLiveScript").value.trim() !== (state.product.points || "").trim();
-      $("liveScriptStatus").textContent = scriptDirty ? "话术有未应用的修改，点击应用后保存。" : rt.broadcast_script_pending ? "话术已保存，等待下一轮播报时使用。" : rt.running ? "话术已保存，当前运行使用已应用的话术。" : "话术已保存，下次开始运行时使用。";
+      $("liveScriptStatus").textContent = scriptDirty ? "话术有未应用的修改，点击应用后保存。" : !state.product.points?.trim() ? "请根据当前知识库生成并应用话术，再开启播报。" : rt.broadcast_script_pending ? "话术已保存，等待下一轮播报时使用。" : rt.running ? "话术已保存，当前运行使用已应用的话术。" : "话术已保存，下次开始运行时使用。";
     }
-    const scriptGenBusy = !!(rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating);
+    const scriptGenBusy = !!(rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending);
     $("btnStart").disabled = busy;
     $("btnOpenRoom").disabled = busy;
     $("btnSaveProduct").disabled = busy;
+    for (const id of ["selHostPersona", "inpHostPersonaPrompt", "btnSavePersona"]) $(id).disabled = busy;
     $("btnGenerateScript").disabled = scriptGenBusy;
     if ($("btnLiveGenerateScript")) $("btnLiveGenerateScript").disabled = scriptGenBusy;
 
@@ -583,6 +650,8 @@ export function initializeConsole() {
     if (!broadcastIntervalDirty) $("inpBroadcastInterval").value = s.speech_seconds ?? 5;
 
     // OCR output
+    const lastReplyIssue = (state.logs || []).findLast(entry => /跳过未能依据资料回答的问题|本条语音回复失败|评论监测停止/.test(entry.text));
+    $("commentReplyStatus").textContent = [rt.comment_state || (s.comment_replies_enabled ? "等待新评论" : "语音回复已关闭，继续读取评论。"), lastReplyIssue ? `最近处理（${lastReplyIssue.time}）：${lastReplyIssue.text}` : ""].filter(Boolean).join("；");
     const ocr = state.ocr || {};
     $("screenOcrStatus").textContent = ocr.status || "";
     renderParsedComments(ocr.comments || []);
@@ -1030,13 +1099,18 @@ export function initializeConsole() {
 
   async function generateScriptAction() {
     if (scriptGenerating) throw new Error("话术正在生成，请稍候。");
+    await ensureKnowledgeSelection();
+    const selectionRevision = knowledgeSelectionRevision;
     const docIds = [...selectedKnowledgeDocIds];
     if (!docIds.length) {
       const msg = "请先勾选至少一份知识库文档，再生成话术。";
       setScriptGenerationStatus(msg);
       throw new Error(msg);
     }
+    if (docIds.length !== 1) throw new Error("请重新选择一份当前商品文档，避免混入其他商品。");
+    const sourceName = serverState?.knowledge?.documents?.find(doc => doc.id === docIds[0])?.filename || "当前商品文档";
     const payload = collectPayload({ knowledge_doc_ids: docIds });
+    validatePersona(payload.settings);
     const modelReady = serverState ? !!(serverState.ai_connected ?? (serverState.settings?.base_url && serverState.settings?.model)) : false;
     if (!modelReady) {
       const msg = "请先前往 Admin 管理后台配置 AI 模型（千问 / DeepSeek / Kimi），再生成话术。";
@@ -1052,17 +1126,20 @@ export function initializeConsole() {
       button.textContent = "正在生成…";
       button.setAttribute("aria-busy", "true");
     }
-    setScriptGenerationStatus(`正在根据所选 ${docIds.length} 份知识库文档生成话术，可按 F8 或点击停止取消。`);
+    setScriptGenerationStatus(`正在根据「${sourceName}」生成话术，可按 F8 或点击停止取消。`);
     if (serverState) renderRuntimeState(serverState);
     try {
       const res = await apiPost("/api/generate-script", payload);
+      if (selectionRevision !== knowledgeSelectionRevision) throw new Error("知识库选择已改变，本次旧话术未填入，请按当前文档重新生成。");
+      if (JSON.stringify(collectPersona()) !== JSON.stringify({ host_persona: payload.settings.host_persona, host_persona_prompt: payload.settings.host_persona_prompt })) throw new Error("主播人设已改变，本次旧话术未填入，请按当前人设重新生成。");
+      if (JSON.stringify(res.knowledge_doc_ids) !== JSON.stringify(docIds)) throw new Error("生成来源与当前文档不一致，请重启助理后重新生成。");
       if ($("inpProdPoints").value !== draftSnapshot) throw new Error("播报稿已修改，本次结果未覆盖当前内容。请重新生成。");
       $("inpProdPoints").value = res.script;
       updateSegmentPreview();
       setDirty(true);
       setScriptGenerationStatus(
-        `已根据所选文档生成 ${res.segments.length} 段话术，已填入下方播报稿。可编辑、试听，保存后用于直播播报。`,
-        { liveMessage: `已根据所选文档生成 ${res.segments.length} 段话术，已填入下方话术框，点击“应用话术”后保存。` }
+        `已根据所选文档「${sourceName}」生成 ${res.segments.length} 段话术，已填入下方播报稿。可编辑、试听，保存后用于直播播报。`,
+        { liveMessage: `已根据所选文档「${sourceName}」生成 ${res.segments.length} 段话术，已填入下方话术框，点击“应用话术”后保存。` }
       );
       showToast("话术已生成并填入播报稿。", "success");
     } catch (error) {
@@ -1079,6 +1156,7 @@ export function initializeConsole() {
   }
 
   async function saveConfigAction(btn = null) {
+    await ensureKnowledgeSelection();
     if (!$("inpProdPoints").value.trim()) {
       if (selectedKnowledgeDocIds.size > 0) await generateScriptAction();
       else throw new Error("请先勾选知识库文档生成话术，或填写播报稿后再保存。");
@@ -1127,7 +1205,9 @@ export function initializeConsole() {
       try {
         const res = await apiPost("/api/douyin/account");
         renderRuntimeState(res.state);
-        if (!res.room.account.logged_in) {
+        if (res.room.status === 'login_required') {
+          showToast('当前直播页仍需登录，请在直播页完成登录后再检测。', 'info');
+        } else if (!res.room.account.logged_in) {
           $("welcomeAuthStatus").textContent = "尚未识别登录账号，请完成抖音登录后再检测。";
           showToast("尚未识别登录账号，请完成抖音登录后再检测。", "info");
         } else {
@@ -1161,6 +1241,7 @@ export function initializeConsole() {
       if (!panel || !btn) return;
       const open = panel.hidden;
       panel.hidden = !open;
+      $("liveScriptPanel").classList.toggle("is-voice-settings-open", open);
       btn.setAttribute("aria-expanded", String(open));
       btn.classList.toggle("active", open);
       if (open) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1195,13 +1276,9 @@ export function initializeConsole() {
     });
 
     for (const target of KNOWLEDGE_DOC_TARGETS) {
-      $(target.selectAllId)?.addEventListener("click", () => {
-        const docs = serverState?.knowledge?.documents || [];
-        selectedKnowledgeDocIds = new Set(docs.map((d) => d.id));
-        renderScriptKnowledgeDocs(docs);
-      });
       $(target.clearId)?.addEventListener("click", () => {
         selectedKnowledgeDocIds.clear();
+        knowledgeSelectionChanged();
         renderScriptKnowledgeDocs(serverState?.knowledge?.documents || []);
       });
     }
@@ -1230,7 +1307,8 @@ export function initializeConsole() {
       $("liveScriptStatus").textContent = "正在保存话术…";
       if (serverState) renderRuntimeState(serverState);
       try {
-        const res = await apiPost("/api/broadcast/script", { points });
+        await ensureKnowledgeSelection();
+        const res = await apiPost("/api/broadcast/script", { points, knowledge_doc_ids: [...selectedKnowledgeDocIds] });
         // Keep newer typing and all unrelated drafts. Clear dirty only if every
         // submitted form value matches the returned saved configuration.
         if ($("inpLiveScript").value === points) {
@@ -1278,12 +1356,32 @@ export function initializeConsole() {
       applyRuntimeSettings({ speech_seconds: input.value });
     });
     // Product and room actions
+    const personaEdited = () => {
+      $("hostPersonaStatus").textContent = "人设有未保存的修改，保存后用于评论回复。生成话术将使用当前选择的人设。已有播报稿需重新生成并应用。";
+    };
+    $("selHostPersona").addEventListener("change", () => { renderPersonaFields(); personaEdited(); });
+    $("inpHostPersonaPrompt").addEventListener("input", personaEdited);
+    $("btnSavePersona").addEventListener("click", async () => {
+      try {
+        const persona = collectPersona();
+        validatePersona(persona);
+        const res = await apiPost("/api/persona", persona, $("btnSavePersona"));
+        renderRuntimeState(res.state);
+        const current = collectPayload();
+        const matches = Object.entries(current.product).every(([key, value]) => value === res.state.product[key])
+          && Object.entries(current.settings).every(([key, value]) => String(value) === String(res.state.settings[key]));
+        if (matches) setDirty(false);
+        $("hostPersonaStatus").textContent = "人设已保存，用于后续生成话术和评论回复。已有播报稿需重新生成并应用。";
+        showToast("主播人设已保存。", "success");
+      } catch (error) { showToast(error.message, "error"); }
+    });
     $("btnGenerateScript").addEventListener("click", () => generateScriptAction().catch((e) => showToast(e.message, "error")));
     $("btnLiveGenerateScript")?.addEventListener("click", () => generateScriptAction().catch((e) => showToast(e.message, "error")));
     $("btnSaveProduct").addEventListener("click", () => saveConfigAction($("btnSaveProduct")).catch((e) => showToast(e.message, "error")));
 
     $("btnStart").addEventListener("click", async () => {
       try {
+        await ensureKnowledgeSelection();
         if (!$("inpProdPoints").value.trim()) {
           if (selectedKnowledgeDocIds.size > 0) await generateScriptAction();
           else throw new Error("请先在「音色与话术」选择知识库文档生成话术，或填写直播话术。");
@@ -1529,8 +1627,14 @@ export function initializeConsole() {
     if (isAdminRoute()) {
       admin.open();
     }
+    let res;
     try {
-      const res = await apiGet("/api/state");
+      res = await apiGet("/api/state");
+    } catch (err) {
+      showToast(`无法连接到本地服务：${err.message}`, "error", 0);
+      return;
+    }
+    try {
       presetServiceReady = Array.isArray(res.preset_voices) && res.preset_voices.length > 0;
       if (presetServiceReady) {
         presetVoices = res.preset_voices;
@@ -1541,7 +1645,7 @@ export function initializeConsole() {
       hydrateForm(res.state);
       connectSSE();
     } catch (err) {
-      showToast(`无法连接到本地服务：${err.message}`, "error", 0);
+      showToast(`页面初始化失败：${err.message}`, "error", 0);
     }
   }
 

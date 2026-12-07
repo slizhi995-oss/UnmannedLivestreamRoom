@@ -5,7 +5,7 @@ export function createKnowledgeController({ apiPost, renderRuntimeState, encodeB
     const knowledge = state.knowledge || { documents: [], total_chunks: 0 }
     const key = JSON.stringify(knowledge)
     $('knowledgeCount').textContent = `${knowledge.documents.length} 份文档 · ${knowledge.total_chunks} 个片段`
-    $('knowledgeModelStatus').textContent = state.ai_connected ? 'AI 模型已连接，命中的相关片段会作为回答依据发送给当前配置的模型。' : '尚未配置 AI 模型。可以先上传文档；使用 AI 生成话术或回答需在 Admin 后台配置模型。'
+    $('knowledgeModelStatus').textContent = state.ai_connected ? 'AI 模型已连接；评论回复前会先检索话术区勾选的文档，再依据检索内容回答。' : '尚未配置 AI 模型。可以先上传文档；使用 AI 生成话术或回答需在 Admin 后台配置模型。'
     $('knowledgeUpload').disabled = pending || !!(state.runtime?.jobs || state.runtime?.starting || state.runtime?.running)
     if (key === renderKey) return
     renderKey = key

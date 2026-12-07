@@ -30,11 +30,21 @@ const originalShow = room.show.bind(room)
 room.show = async (...args) => { shown++; return originalShow(...args) }
 const controller = await new AssistantController({ protect: async () => '' }, room).initialize({ hotkey: false })
 controller.settings.work_mode = 'desktop'
+// Replies now require a selected document and model; keep this UI fixture local.
+const productDocument = (await controller.action('/api/knowledge/upload', {
+  filename: '抽纸测试资料.md',
+  content_base64: Buffer.from('洁柔 Face 艺术油画抽纸，售价5元/包。四层，每包八十抽。').toString('base64'),
+})).document
+Object.assign(controller.settings, { knowledge_doc_ids: [productDocument.id], base_url: 'http://127.0.0.1:1/v1', model: 'room-ui-fixture' })
+controller.engine.modelFactory = () => ({ reply: async () => '本场售价5元/包，请核对下单页金额。' })
 const voiceReplies = []
 let scriptStarts = 0
 let releaseSync
 controller.engine.speakerFactory = () => ({
-  prepare: async () => ({ play: signal => { scriptStarts++; return wait(60000, signal) } }),
+  prepare: async text => ({ play: (signal, control) => {
+    if (control) { scriptStarts++; return wait(60000, signal) }
+    signal.throwIfAborted(); assert.equal(controller.engine.broadcastControl.paused, true); voiceReplies.push(text)
+  } }),
   speak: async text => { assert.equal(controller.engine.broadcastControl.paused, true); voiceReplies.push(text) },
 })
 const app = await createAssistantServer({ controller, port: 0 })
@@ -115,6 +125,13 @@ try {
   await page.locator('#btnToggleLiveVoice').click()
   assert.equal(await page.locator('#tab-overview.active').count(), 1, '点击音色按钮不得跳转到音色与话术页面')
   assert.equal(await page.locator('#liveVoicePanel').isVisible(), true)
+  assert.equal(await page.locator('#broadcastIntervalSettings').isVisible(), false)
+  assert.equal(await page.locator('#audienceComments').isVisible(), false)
+  assert.equal(await page.locator('#liveScriptPanel .live-comments-divider').isVisible(), false)
+  assert.equal(await page.locator('#inpBroadcastInterval').count(), 1)
+  assert.equal(await page.locator('#screenParsedComments').count(), 1)
+  assert.equal(await page.locator('#chkCommentReplies').isChecked(), false)
+  await page.screenshot({ path: `${output}/live-voice-settings.png`, animations: 'disabled' })
   assert.equal(await page.locator('#liveVoiceRunningHint').isVisible(), true)
   assert.equal(await page.locator('#liveSelWorkspaceVoice').isVisible(), true)
   await page.locator('#liveWorkspaceVoiceLibrary > summary').click()
@@ -122,6 +139,9 @@ try {
   await page.locator('#btnToggleLiveVoice').click()
   assert.equal(await page.locator('#liveVoicePanel').isVisible(), false)
   assert.ok(embeddedRequests.some(url => url.includes('/api/room/view/frame?target=room')))
+  assert.equal(await page.locator('#broadcastIntervalSettings').isVisible(), true)
+  assert.equal(await page.locator('#audienceComments').isVisible(), true)
+  assert.equal(await page.locator('#liveScriptPanel .live-comments-divider').isVisible(), true)
   assert.equal(embeddedRequests.some(url => url.includes('/input')), false)
   await page.screenshot({ path: `${output}/live-workspace.png`, animations: 'disabled' })
 
