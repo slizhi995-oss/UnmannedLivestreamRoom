@@ -1,0 +1,32 @@
+{
+  "name": "live-sales-assistant",
+  "version": "0.5.2",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build --workspace frontend",
+    "start": "node backend/src/server.js",
+    "check": "npm run check --workspace frontend",
+    "test:ui": "node scripts/verify-ui.mjs",
+    "test:voice-ui": "node scripts/verify-voice-ui.mjs",
+    "test:script-ui": "node scripts/verify-script-ui.mjs",
+    "test:room-ui": "node scripts/verify-room-ui.mjs",
+    "test:welcome-ui": "node scripts/verify-welcome-ui.mjs",
+    "test:admin-ui": "node scripts/verify-admin-ui.mjs",
+    "test:knowledge-ui": "node scripts/verify-knowledge-ui.mjs",
+    "test:knowledge-selection": "node scripts/verify-knowledge-selection.mjs",
+    "test:speech-tags": "node scripts/verify-speech-tags.mjs",
+    "test:persona": "node scripts/verify-persona.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "pngjs": "^7.0.0"
+  }
+}

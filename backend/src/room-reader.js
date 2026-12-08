@@ -1,0 +1,177 @@
+/** Runs inside the room page. No requests, credentials, private APIs or OCR. */
+export function installRoomReader() {
+  const readerVersion = 8
+  if (window.__liveAssistantRoom?.version === readerVersion) return
+  window.__liveAssistantRoom?.dispose?.()
+  let sequence = 0, dirty = true
+  const history = [], seenNodes = new WeakMap()
+  const generation = `${Date.now()}-${Math.random()}`
+  const clean = value => (value || '').normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim()
+  const visible = el => el instanceof Element && !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
+  const all = (selector, root = document) => [...root.querySelectorAll(selector)]
+  const contentSelector = '[data-e2e="chat-message-text"],[data-e2e="message-content"],[class*="content-with-emoji"],[class*="chat-message-content"],[class*="chatMessageContent"]'
+  const userSelector = '[data-e2e="chat-message-user"],[data-e2e="message-user"],[class*="nickname"],[class*="NickName"],[class*="user-name"],[class*="userName"],a[href*="/user/"]'
+  const rowSelector = '[data-e2e="chat-message"],[data-e2e="live-chat-message"],[data-message-id],[data-msg-id],[class*="chatroom___item"],[class*="chat-item"],[class*="chatItem"],[class*="ChatMessage"]'
+  let current = { chat_found: false, input_found: false, send_found: false, comments: [], status: 'waiting', message: '正在等待直播间评论区加载。' }
+  let activeRoot = null, currentRows = []
+  function replyTarget() {
+    const input = document.querySelector('[data-live-assistant-input="true"]')
+    const composer = input?.closest('[data-e2e="chat-room"],.webcast-chatroom') || input?.parentElement?.parentElement
+    const target = composer && all('[data-e2e="reply-target"],[data-reply-user],[class*="reply-target"],[class*="replyTarget"]', composer).find(visible)
+    if (target) {
+      const user = target.getAttribute('data-reply-user') || clean(target.textContent).replace(/^(?:正在)?回复\s*[:：]?\s*@?/, '').replace(/[:：×✕]$/, '').trim()
+      return { user, mention: false }
+    }
+    // Slate and other native editors may keep the user ID in editor state,
+    // while exposing only a non-editable mention node in the DOM.
+    const entity = input && all('[contenteditable="false"],[data-e2e="mention-user"]', input).find(el => visible(el) && clean(el.textContent).startsWith('@'))
+    if (entity) return { user: clean(entity.textContent).replace(/^@/, '').trim(), mention: true }
+    const placeholder = input?.getAttribute('placeholder') || input?.getAttribute('data-placeholder') || ''
+    const match = placeholder.match(/^回复\s*@?(.+?)\s*[:：]?$/)
+    return match ? { user: match[1].trim(), mention: false } : null
+  }
+  function parseRow(row) {
+    if (row.closest('[contenteditable="true"],textarea,input')) return null
+    const kind = (row.getAttribute('data-message-type') || row.getAttribute('data-msg-type') || '').toLowerCase()
+    if (kind && !['chat', 'comment', 'text', 'danmaku', '1'].includes(kind)) return null
+    const userNode = row.querySelector(userSelector), bodyNode = row.querySelector(contentSelector)
+    let user = clean(userNode?.textContent).replace(/[:：]$/, '').trim(), text = clean(bodyNode?.textContent)
+    if (!user || !text) {
+      const raw = clean(row.innerText || row.textContent), match = raw.match(/^(.{1,32}?)\s*[:：]\s*(.{1,300})$/u)
+      if (!match) return null
+      user = match[1].trim(); text = match[2].trim()
+    }
+    if (!user || !text || text.length > 300 || user.length > 32) return null
+    const id = row.getAttribute('data-message-id') || row.getAttribute('data-msg-id') || ''
+    return { user, text, ...(id ? { id } : {}) }
+  }
+  function remember(row, comment) {
+    const fingerprint = `${comment.id || ''}|${comment.user}|${comment.text}`
+    if (seenNodes.get(row) === fingerprint) return
+    seenNodes.set(row, fingerprint)
+    history.push({ ...comment, sequence: ++sequence })
+    if (history.length > 1000) history.shift()
+  }
+  function scan() {
+    dirty = false
+    for (const media of document.querySelectorAll('video,audio')) media.muted = true
+    const editors = all('textarea,input:not([type="password"]):not([type="hidden"]),[contenteditable="true"]').filter(visible)
+    // Douyin removes data-placeholder and our marker when Slate rebuilds a
+    // non-empty editor. Locate the composer by its stable container as well.
+    const input = editors.find(el => el.closest('[data-e2e="live-chatting"],#chatInput,.webcast-chatroom___input-container')) || editors.find(el => el.hasAttribute('data-live-assistant-input')) || editors.find(el => /互动|说点|聊点|发言|评论|发送弹幕|^回复/.test([el.getAttribute('placeholder'), el.getAttribute('data-placeholder'), el.getAttribute('aria-label'), el.parentElement?.innerText].filter(Boolean).join(' '))) || null
+    // Composer/emoji/send classes share "webcast-chatroom" with the actual
+    // room. A substring closest() selects the composer and loses every row.
+    const rootSelector = '[data-e2e="chat-room"],[data-e2e="live-chat-room"],[data-e2e="chat-list"],[data-e2e="live-chat"],[role="log"],.webcast-chatroom'
+    const roots = all(rootSelector + ',[class*="chatroom"],[class*="ChatRoom"]').filter(visible)
+    let root = input?.closest(rootSelector) || roots.find(el => el.querySelector(rowSelector)) || roots.find(el => el.childElementCount > 0)
+    // Hashed layout classes: infer the chat column from its composer and nickname colon rows.
+    if (!root && input) {
+      for (let parent = input.parentElement, depth = 0; parent && parent !== document.body && depth < 6; parent = parent.parentElement, depth++) {
+        if (all('span,a', parent).some(el => /^(?:.{1,32})?[:：]$/.test(clean(el.textContent))) || parent.querySelector(rowSelector)) { root = parent; break }
+      }
+    }
+    activeRoot = root
+    const candidates = root ? all(rowSelector, root) : []
+    if (root?.matches(rowSelector)) candidates.push(root)
+    if (root && !candidates.length) {
+      for (const colon of all('span,a', root).filter(el => /^(?:.{1,32})?[:：]$/.test(clean(el.textContent)))) {
+        for (let row = colon.parentElement, depth = 0; row && row !== root && depth < 3; row = row.parentElement, depth++) {
+          if (parseRow(row)) { candidates.push(row); break }
+        }
+      }
+    }
+    const comments = [], visited = new Set()
+    currentRows = []
+    for (const row of candidates) {
+      // Do not count a wrapper and its nested message twice.
+      if (candidates.some(other => other !== row && row.contains(other) && parseRow(other))) continue
+      const comment = parseRow(row)
+      if (!comment) continue
+      currentRows.push({ row, comment })
+      const fingerprint = `${comment.id || ''}|${comment.user}|${comment.text}`
+      if (visited.has(fingerprint)) continue
+      visited.add(fingerprint); comments.push(comment)
+      remember(row, comment)
+    }
+    for (const el of all('[data-live-assistant-input]')) if (el !== input) el.removeAttribute('data-live-assistant-input')
+    if (input) input.setAttribute('data-live-assistant-input', 'true')
+    let send = null
+    if (input) {
+      for (let parent = input.parentElement, depth = 0; parent && parent !== document.body && depth < 4; parent = parent.parentElement, depth++) {
+        // Keep the disabled button marked too: React enables it asynchronously
+        // after an edit, and Enter in the rich editor only inserts a newline.
+        send = all('button,[role="button"],[data-e2e*="send"],[class*="webcast-chatroom___send-btn"]', parent).find(el => visible(el) && (el.matches('[class*="webcast-chatroom___send-btn"]') || /^(?:发送|发言|发送评论|发送弹幕)$/.test(clean(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title')))))
+        if (send) break
+      }
+    }
+    for (const el of all('[data-live-assistant-send]')) if (el !== send) el.removeAttribute('data-live-assistant-send')
+    if (send) send.setAttribute('data-live-assistant-send', 'true')
+    const ended = all('div,p,span,h1,h2').some(el => visible(el) && !root?.contains(el) && /^(?:直播已结束|直播已关闭|主播暂未开播|主播已下播|直播尚未开始)[。！!\s]*$/.test(clean(el.innerText || el.textContent)))
+    const away = all('div,p,span').some(el => visible(el) && !root?.contains(el) && /^主播离开一会[，,\s]*请耐心等待[。！!\s]*$/.test(clean(el.innerText || el.textContent)))
+    const verification = all('[id*="captcha"],[class*="captcha"],iframe[src*="captcha"]').some(visible)
+    const displaced = all('div,p,span').some(el => visible(el) && /^(?:账号已在其他地方进入直播间|已退出直播间[，,\s]*无法评论)[。！!\s]*$/.test(clean(el.innerText || el.textContent)))
+    const loginDialog = all('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').find(el => visible(el) && /登录|扫码/.test(el.innerText))
+    const loginInput = input && /登录后|登录即可|请先登录/.test([input.getAttribute('placeholder'), input.getAttribute('data-placeholder'), input.parentElement?.innerText].join(' '))
+    const loginComposer = !input && all('div,p,span').some(el => visible(el) && /^(?:需先登录[，,\s]*才能开始聊天|登录后即可参与互动)$/.test(clean(el.textContent)))
+    const inputReady = !!input && !input.disabled && !input.readOnly && input.getAttribute('aria-disabled') !== 'true' && !loginInput
+    let status = root ? 'ready' : 'waiting', message = root ? `${away ? '抖音提示主播暂时离开。' : ''}已自动定位评论区，当前读取到 ${comments.length} 条评论。${comments.length ? '' : '等待观众发言。'}` : '直播页面已打开，正在自动等待评论区加载。可点击“打开外部直播窗口”查看页面状态。'
+    if (displaced) { status = 'session_conflict'; message = '抖音提示同一账号在其他直播标签看播，当前页面已退出，无法读取评论。点击“连接直播间”恢复；请保留一个直播标签。' }
+    else if (ended) { status = 'ended'; message = '直播已结束或尚未开播，请检查房间链接。' }
+    else if (verification) { status = 'verification'; message = '直播页面需要验证，请在外部直播窗口手动完成。' }
+    else if (loginDialog || loginInput || loginComposer) { status = 'login_required'; message = '请在外部直播窗口登录，完成后会自动检测评论区。' }
+    // Only explicit self-account/navigation areas may identify the logged-in user.
+    // Room host cards and comment nicknames must never be used as login identity.
+    const self = document.querySelector('[data-e2e="user-self"],header [data-e2e="user-info"],nav [data-e2e="user-info"],header [data-e2e="user-profile"],[data-e2e="top-nav"] [data-e2e="user-info"]')
+    const selfLink = self?.querySelector('a[href*="/user/"]') || (self?.matches('a[href*="/user/"]') ? self : null)
+    const nickname = clean(self?.querySelector('[data-e2e="user-nickname"],[class*="nickname"],[class*="user-name"]')?.textContent || self?.querySelector('img')?.getAttribute('alt'))
+    const rawAvatar = self?.querySelector('img')?.getAttribute('src') || ''
+    const avatarUrl = /^https?:\/\//i.test(rawAvatar) ? rawAvatar : ''
+    const account = selfLink && nickname && !/^(登录|头像|我的头像|用户头像|我)$/.test(nickname) ? { logged_in: true, nickname, user_id: selfLink.getAttribute('href').split('/user/')[1]?.split(/[?#/]/)[0] || '', platform_id: '', avatar_url: avatarUrl } : null
+    const sendReady = !!send && !send.hasAttribute('disabled') && send.getAttribute('aria-disabled') !== 'true' && !send.matches('.disable,.disabled,[data-disabled="true"]') && getComputedStyle(send).pointerEvents !== 'none'
+    current = { chat_found: !!root && !displaced, input_found: inputReady && !displaced, send_found: sendReady && !displaced, send_present: !!send && !displaced, comments: displaced ? [] : comments.slice(-200), status, message, account }
+  }
+  const observer = new MutationObserver(mutations => {
+    dirty = true
+    // Preserve short-lived/virtualized rows that disappear before the next poll.
+    for (const mutation of mutations) {
+      if (!activeRoot?.contains(mutation.target)) continue
+      for (const node of mutation.addedNodes) {
+        if (!(node instanceof HTMLElement)) continue
+        const rows = node.matches(rowSelector) ? [node] : all(rowSelector, node)
+        for (const row of rows) { const comment = parseRow(row); if (comment) remember(row, comment) }
+      }
+    }
+  })
+  const begin = () => { observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'disabled', 'readonly', 'contenteditable', 'aria-disabled', 'placeholder', 'data-placeholder'] }); scan() }
+  if (document.documentElement) begin(); else document.addEventListener('DOMContentLoaded', begin, { once: true })
+  const timer = setInterval(() => { if (dirty) scan() }, 200)
+  addEventListener('pagehide', () => { clearInterval(timer); observer.disconnect() }, { once: true })
+  window.__liveAssistantRoom = {
+    version: readerVersion,
+    dispose() { clearInterval(timer); observer.disconnect() },
+    snapshot(cursor = null) {
+      if (dirty) scan()
+      return { ...current, reply_target: replyTarget(), generation, sequence, events: cursor === null ? [] : history.filter(entry => entry.sequence > cursor), overflow: cursor !== null && history.length && cursor < history[0].sequence - 1 }
+    },
+    markReplyComment(comment) {
+      scan()
+      for (const el of all('[data-live-assistant-reply-row]')) el.removeAttribute('data-live-assistant-reply-row')
+      for (const el of all('[data-live-assistant-reply-hit]')) el.removeAttribute('data-live-assistant-reply-hit')
+      const matches = currentRows.filter(item => visible(item.row) && (!comment.id || item.comment.id === comment.id) && clean(item.comment.user) === clean(comment.user) && clean(item.comment.text) === clean(comment.text))
+      if (matches.length !== 1) return false
+      matches[0].row.setAttribute('data-live-assistant-reply-row', 'true')
+      const hit = matches[0].row.querySelector(contentSelector) || matches[0].row
+      hit.setAttribute('data-live-assistant-reply-hit', 'true')
+      return true
+    },
+    markReplyAction(menu = false) {
+      for (const el of all('[data-live-assistant-reply-action]')) el.removeAttribute('data-live-assistant-reply-action')
+      const scope = menu ? document : document.querySelector('[data-live-assistant-reply-row="true"]')
+      const isReply = el => /^(?:回复|回复评论|回复\s*TA|回复\s*他|回复\s*她)$/i.test(clean(el.textContent))
+      const actions = scope ? all('button,a,span,div,[role="menuitem"],[role="button"]', scope).filter(el => visible(el) && !el.hasAttribute('disabled') && el.getAttribute('aria-disabled') !== 'true' && isReply(el) && !all('button,a,span,div,[role="menuitem"],[role="button"]', el).some(child => visible(child) && isReply(child))) : []
+      if (actions.length !== 1) return false
+      actions[0].setAttribute('data-live-assistant-reply-action', 'true')
+      return true
+    },
+  }
+}

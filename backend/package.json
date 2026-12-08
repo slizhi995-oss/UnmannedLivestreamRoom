@@ -1,0 +1,19 @@
+{
+  "name": "@live-assistant/backend",
+  "version": "0.5.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "mammoth": "^1.13.0",
+    "pdfjs-dist": "^6.5.438",
+    "playwright": "^1.65.1",
+    "word-extractor": "^1.0.4"
+  }
+}

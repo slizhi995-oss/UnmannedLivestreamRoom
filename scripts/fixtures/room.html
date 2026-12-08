@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>本地模拟直播间</title>
+<style>body{font:16px sans-serif}.chatroom{width:500px;border:1px solid #ccc;padding:20px}.chat-item{padding:4px}textarea{display:block;width:400px;height:60px}</style>
+<header><div data-e2e="user-self"><a href="/user/current-account"><span data-e2e="user-nickname">登录测试号</span></a></div></header>
+<main><h1>主播号的直播间</h1><a href="/user/host-account">主播号</a>
+<aside data-e2e="chat-room" class="chatroom">
+  <div data-e2e="chat-list" id="messages">
+    <div data-e2e="chat-message" data-message-id="m1"><span data-e2e="chat-message-user">观众甲</span>：<span data-e2e="chat-message-text">多少钱</span></div>
+    <div data-e2e="chat-message" data-message-id="m2"><span data-e2e="chat-message-user">观众乙</span>：<span data-e2e="chat-message-text">多少抽</span></div>
+    <div data-e2e="chat-message" data-message-type="gift" data-message-id="gift1"><span data-e2e="chat-message-user">礼物用户</span>：<span data-e2e="chat-message-text">送了玫瑰</span></div>
+  </div>
+  <div id="composer"><textarea placeholder="与大家互动一下..."></textarea><button type="button" id="send">发送</button></div>
+</aside></main>
+<script>
+window.addComment = (user, text, id = 'm-' + crypto.randomUUID()) => {
+  const row=document.createElement('div');row.dataset.e2e='chat-message';row.dataset.messageId=id;
+  const name=document.createElement('span');name.dataset.e2e='chat-message-user';name.textContent=user;
+  const body=document.createElement('span');body.dataset.e2e='chat-message-text';body.textContent=text;
+  row.append(name,'：',body);document.getElementById('messages').append(row);return row;
+};
+window.submissions = 0;
+window.replySubmissions = [];
+const showReplyMenu = event => {
+  const row = event.target.closest('[data-e2e="chat-message"]'); if (!row) return;
+  event.preventDefault(); document.querySelector('#reply-menu')?.remove();
+  if (window.noNativeReply) return;
+  const menu = document.createElement('div'); menu.id = 'reply-menu'; menu.setAttribute('role', 'menu');
+  const reply = document.createElement('button'); reply.textContent = '回复 TA'; reply.setAttribute('role', 'menuitem');
+  reply.onclick = () => {
+    document.querySelector('[data-e2e="reply-target"]')?.remove();
+    const target = document.createElement('span'); target.dataset.e2e = 'reply-target';
+    target.dataset.replyUser = window.wrongReplyTarget || row.querySelector('[data-e2e="chat-message-user"]').textContent;
+    target.dataset.replyId = row.dataset.messageId; target.textContent = '回复 ' + target.dataset.replyUser;
+    if (window.useNativeMention) {
+      const editor = document.querySelector('[contenteditable="true"]'), mention = document.createElement('span');
+      mention.contentEditable = 'false'; mention.dataset.userId = 'target-user-id'; mention.dataset.replyId = row.dataset.messageId;
+      mention.textContent = '@' + target.dataset.replyUser; editor.replaceChildren('\u200b',mention,'\u200b');
+    } else document.getElementById('composer').prepend(target);
+    menu.remove();
+  };
+  menu.append(reply); document.body.append(menu);
+};
+document.addEventListener('click', showReplyMenu);
+document.addEventListener('contextmenu', showReplyMenu);
+document.getElementById('send').onclick = () => {
+  const input=document.querySelector('textarea,[contenteditable="true"]'), value = input.value ?? input.innerText;if(!value.trim())return;
+  window.submissions++;
+  const mention = input.querySelector('[contenteditable="false"][data-user-id]');
+  const cleanValue = value.replace(/[\u200b-\u200d\ufeff]/g, '');
+  const text=mention ? cleanValue.slice(mention.textContent.length).trim() : cleanValue;
+  const target = document.querySelector('[data-e2e="reply-target"]') || mention;
+  const user = target?.dataset.replyUser || mention?.textContent.slice(1);
+  if (target) window.replySubmissions.push({ id: target.dataset.replyId, user, text, ...(mention ? { nativeUserId: mention.dataset.userId } : {}) });
+  if ('value' in input) input.value=''; else input.replaceChildren();
+  if(!window.noConfirmation)window.addComment(document.querySelector('[data-e2e="user-nickname"]').textContent, target ? '@' + user + ' ' + text : text);
+  target?.remove();
+};
+document.querySelector('textarea').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.getElementById('send').click()}});
+</script></html>
