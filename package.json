@@ -20,6 +20,7 @@
     "test:room-ui": "node scripts/verify-room-ui.mjs",
     "test:welcome-ui": "node scripts/verify-welcome-ui.mjs",
     "test:admin-ui": "node scripts/verify-admin-ui.mjs",
+    "test:dev-admin": "node scripts/verify-dev-admin.mjs",
     "test:knowledge-ui": "node scripts/verify-knowledge-ui.mjs",
     "test:knowledge-selection": "node scripts/verify-knowledge-selection.mjs",
     "test:speech-tags": "node scripts/verify-speech-tags.mjs",

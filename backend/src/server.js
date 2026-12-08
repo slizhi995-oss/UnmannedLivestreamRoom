@@ -145,7 +145,7 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const app = await createAssistantServer({ port: Number(process.env.PORT || 8765) })
+    const app = await createAssistantServer({ port: Number(process.env.PORT || 8765), token: process.env.LIVE_ASSISTANT_DEV_TOKEN || undefined })
     // Also release the IPC channel used by the combined development launcher.
     app.server.once('close', () => process.exit(0))
     const frontend = process.env.FRONTEND_ORIGIN ? `${process.env.FRONTEND_ORIGIN}/?token=${app.token}` : app.url

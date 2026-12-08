@@ -36,7 +36,7 @@ npm start
 npm run dev
 ```
 
-同时启动独立的 Node.js 后端和 Vite 前端。优先使用前端 `127.0.0.1:5173`、后端 `127.0.0.1:8765`；端口被占用时自动选择空闲端口并配置代理，不影响其他项目。Vite 只代理 `/api`。开发时也需从后端日志输出的令牌链接进入前端。前端单独构建：`npm run build --workspace frontend`；后端单独启动：`npm start --workspace backend`。
+同时启动独立的 Node.js 后端和 Vite 前端。优先使用前端 `127.0.0.1:5173`、后端 `127.0.0.1:8765`；端口被占用时自动选择空闲端口并配置代理，不影响其他项目。Vite 只代理 `/api`。通过根目录 `npm run dev` 启动时，开发页面会自动注入本次服务的安全令牌，可直接访问 `/admin`，新标签页也可正常登录；重启开发服务后刷新页面即可更新令牌。单独启动 Vite 时仍需使用后端日志中的完整令牌链接。前端单独构建：`npm run build --workspace frontend`；后端单独启动：`npm start --workspace backend`。
 
 `PORT` 可调整生产端口及开发后端的首选端口，`FRONTEND_PORT` 可设置开发前端的首选端口。通过根目录开发启动器运行时会自动配置 `/api` 代理；单独运行 Vite 时可用 `VITE_API_TARGET` 指定后端地址。`LIVE_ASSISTANT_NO_OPEN=1` 可关闭服务启动时自动打开浏览器。
 

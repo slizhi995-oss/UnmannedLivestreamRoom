@@ -1,19 +1,56 @@
 .welcome-page[hidden], .app-shell[hidden], .welcome-login-card [hidden] { display: none !important; }
 
 .welcome-page {
+  position: relative;
   min-height: 100svh;
+  overflow: hidden;
   display: flex;
   align-items: center;
-  padding: clamp(28px, 7.5vw, 144px);
+  justify-content: space-between;
+  gap: clamp(20px, 3vw, 48px);
+  padding: clamp(24px, 4vw, 56px) clamp(16px, 2vw, 32px) clamp(24px, 4vw, 56px) clamp(24px, 4.5vw, 72px);
   background: #030b18 url('./assets/welcome-studio.png') center / cover no-repeat;
   color: #f8fafc;
 }
 
-.welcome-content { width: max-content; max-width: 100%; }
+.welcome-page.has-webgl {
+  background: #0b060a;
+}
+
+.welcome-canvas-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.welcome-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.welcome-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 18% 50%, rgba(5, 8, 18, 0.72) 0%, rgba(5, 8, 18, 0.34) 44%, rgba(5, 8, 18, 0) 72%),
+    linear-gradient(90deg, rgba(5, 8, 18, 0.84) 0%, rgba(5, 8, 18, 0.28) 38%, rgba(5, 8, 18, 0) 60%, rgba(5, 8, 18, 0.48) 100%);
+}
+
+.welcome-content {
+  position: relative;
+  z-index: 2;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+}
 
 .welcome-title {
   margin: 0;
-  font-size: clamp(36px, 4.1vw, 72px);
+  font-size: clamp(34px, 3.9vw, 68px);
   font-weight: 650;
   line-height: 1.5;
   letter-spacing: .025em;
@@ -23,58 +60,96 @@
 .welcome-title span { display: block; white-space: nowrap; }
 
 .welcome-login-card {
-  width: min(360px, 100%);
-  margin-top: 42px;
-  padding: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  width: clamp(264px, 22vw, 304px);
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 18px;
-  background: #ffffff09;
-  backdrop-filter: blur(18px);
+  background: rgba(10, 14, 26, 0.56);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 22px 56px rgba(0, 0, 0, 0.72), 0 0 24px rgba(59, 130, 246, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
+
+.welcome-login-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 10px;
+}
+
+.welcome-login-eyebrow {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.welcome-login-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(96, 165, 250, 0.85);
+  box-shadow: 0 0 10px rgba(96, 165, 250, 0.75);
+}
+
 .welcome-login {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 15px 18px;
-  border: 0;
-  border-radius: 11px;
-  background: #ffffff08;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
   color: #f8fafc;
   font-family: inherit;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
   cursor: pointer;
-  transition: background .18s ease;
+  transition: background .18s ease, border-color .18s ease;
 }
-.welcome-login:hover:not(:disabled) { background: #ffffff14; }
+
+.welcome-login:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.18);
+}
 .welcome-login:disabled { opacity: .6; cursor: wait; }
-.welcome-login-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; }
-.welcome-login-arrow { margin-left: auto; opacity: .65; }
-.welcome-status { margin: 12px 16px 6px; font-size: 12px; line-height: 1.7; color: #cbd5e1; }
+.welcome-login-icon { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; }
+.welcome-login-arrow { margin-left: auto; opacity: .65; flex-shrink: 0; }
+.welcome-status { margin: 10px 4px 4px; font-size: 12px; line-height: 1.65; color: #cbd5e1; }
 .welcome-status[data-state="error"] { color: #fda4af; }
-.welcome-check { margin: 2px 16px 10px; padding: 4px 0; border: 0; background: none; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+.welcome-check { margin: 4px 4px 2px; padding: 4px 0; border: 0; background: none; color: #fff; font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .welcome-login:focus-visible, .welcome-check:focus-visible, .welcome-admin-btn:focus-visible { outline: 2px solid white; outline-offset: 4px; }
+
+.welcome-login-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
 
 .welcome-admin-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 14px;
-  padding: 6px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(12px);
-  color: rgba(226, 232, 240, 0.82);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(226, 232, 240, 0.78);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
   transition: background .18s ease, border-color .18s ease, color .18s ease;
 }
+
 .welcome-admin-btn:hover {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.28);
@@ -83,12 +158,21 @@
 
 @media (max-width: 780px) {
   .welcome-page {
+    flex-direction: column;
     align-items: flex-start;
-    padding: 19svh 7vw 48px;
+    justify-content: flex-start;
+    gap: 22px;
+    padding: 10svh 7vw 40px;
     background-position: 62% center;
     background-image: linear-gradient(90deg, #030b18b3, #030b1833), url('./assets/welcome-studio.png');
   }
+  .welcome-page.has-webgl {
+    background-image: none;
+  }
+  .welcome-vignette {
+    background: linear-gradient(180deg, rgba(5, 8, 18, 0.78) 0%, rgba(5, 8, 18, 0.42) 55%, rgba(5, 8, 18, 0.65) 100%);
+  }
   .welcome-title { max-width: 100%; font-size: clamp(30px, 7vw, 52px); }
-  .welcome-login-card { margin-top: 30px; width: min(340px, 100%); }
+  .welcome-login-card { width: min(320px, 100%); }
   .welcome-login { gap: 10px; padding: 12px; font-size: 15px; }
 }
