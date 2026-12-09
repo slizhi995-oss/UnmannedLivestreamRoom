@@ -1200,7 +1200,6 @@ export function initializeConsole() {
   function wireEvents() {
     switchWorkspaceStage($("tab-overview")?.dataset.stage || "prepare");
     knowledgeController.wire();
-    $("btnWelcomeLogin").addEventListener("click", () => openDouyinLogin({ fromWelcome: true }));
     const checkDouyinAccount = async () => {
       try {
         const res = await apiPost("/api/douyin/account");
@@ -1218,7 +1217,17 @@ export function initializeConsole() {
         showToast(error.message, "error");
       }
     };
-    $("btnWelcomeCheckLogin").addEventListener("click", checkDouyinAccount);
+    $("welcomePage")?.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      if (target.closest("#btnWelcomeLogin")) {
+        openDouyinLogin({ fromWelcome: true });
+      } else if (target.closest("#btnWelcomeCheckLogin")) {
+        checkDouyinAccount();
+      } else if (target.closest("[data-open-admin]")) {
+        openAdminPortal();
+      }
+    });
     window.addEventListener("assistant-check-account", checkDouyinAccount);
     const avatarImg = $("sidebarAccountAvatarImg");
     const avatarFallback = $("sidebarAccountAvatarFallback");
@@ -1247,7 +1256,15 @@ export function initializeConsole() {
       if (open) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
     });
     qsa("[data-open-admin]").forEach((btn) => {
-      btn.addEventListener("click", () => openAdminPortal());
+      if (!btn.closest("#welcomePage")) {
+        btn.addEventListener("click", () => openAdminPortal());
+      }
+    });
+    window.addEventListener("welcome-hero-version-change", () => {
+      if (serverState?.room?.account) {
+        const busy = Boolean(serverState.runtime?.running || serverState.room?.connecting);
+        renderAccountEntries(serverState.room.account, busy);
+      }
     });
 
     $("btnLiveFullscreen").addEventListener("click", () => {
