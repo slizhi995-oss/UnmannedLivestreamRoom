@@ -15,6 +15,7 @@
     "start": "node backend/src/server.js",
     "check": "npm run check --workspace frontend",
     "test:ui": "node scripts/verify-ui.mjs",
+    "test:web-audio": "node scripts/verify-web-audio.mjs",
     "test:voice-ui": "node scripts/verify-voice-ui.mjs",
     "test:script-ui": "node scripts/verify-script-ui.mjs",
     "test:room-ui": "node scripts/verify-room-ui.mjs",

@@ -1,6 +1,8 @@
 import http from 'node:http'
+import { createReadStream } from 'node:fs'
+import { BrowserAudio } from './browser-audio.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AssistantController } from './controller.js'
@@ -12,6 +14,8 @@ const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'application/
 export async function createAssistantServer({ controller, port = 8765, host = '127.0.0.1', token = randomBytes(24).toString('base64url'), frontendOrigin = process.env.FRONTEND_ORIGIN || '' } = {}) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('直播助理仅允许监听本机回环地址。')
   controller ||= await new AssistantController().initialize()
+  const browserAudio = new BrowserAudio()
+  controller.bridge.browserAudio = browserAudio
   const clients = new Set(), sockets = new Set(), adminSessions = new Map()
   const pendingStates = new Map()
   let closing = false
@@ -50,6 +54,18 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
     const header = req.headers['x-assistant-token']
     const authorized = equals(header, token) || equals(cookie, token)
     try {
+      if (req.method === 'GET' && url.pathname.startsWith('/api/audio/file/')) {
+        if (!authorized) return json(res, 403, { ok: false, error: '未授权的音频访问。' })
+        const path = browserAudio.file(url.pathname.slice('/api/audio/file/'.length))
+        if (!path) return json(res, 404, { ok: false, error: '音频已结束或取消。' })
+        const info = await stat(path)
+        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': info.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+        const stream = createReadStream(path)
+        stream.on('error', () => res.destroy())
+        res.on('close', () => stream.destroy())
+        stream.pipe(res)
+        return
+      }
       if (req.method === 'GET' && url.pathname === '/api/room/view/frame') {
         if (!authorized) return json(res, 403, { ok: false, error: '未授权的访问请求。' })
         const frame = await controller.room.viewFrame(url.searchParams.get('target') || 'room')
@@ -76,14 +92,17 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
       }
       if (req.method === 'GET' && url.pathname === '/api/events') {
         if (!authorized && !equals(url.searchParams.get('token'), token)) return json(res, 403, { ok: false, error: '未授权的事件订阅。' })
+        const audioClient = url.searchParams.get('audio_client')
+        if (audioClient && (!/^[\w-]{8,100}$/.test(audioClient) || browserAudio.clients.has(audioClient))) return json(res, 400, { ok: false, error: '无效或重复的网页播放器。' })
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
         clients.add(res); res.write(`event: state\ndata: ${JSON.stringify(controller.state())}\n\n`)
+        const detachAudio = audioClient ? browserAudio.attach(audioClient, command => res.write(`event: audio\ndata: ${JSON.stringify(command)}\n\n`)) : () => {}
         res.on('drain', () => {
           const latest = pendingStates.get(res)
           if (latest) { pendingStates.delete(res); res.write(latest) }
         })
         const heartbeat = setInterval(() => { if (!res.writableNeedDrain) res.write(': keepalive\n\n') }, 15000)
-        req.on('close', () => { clearInterval(heartbeat); clients.delete(res); pendingStates.delete(res) }); return
+        req.on('close', () => { clearInterval(heartbeat); clients.delete(res); pendingStates.delete(res); detachAudio() }); return
       }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         if (!authorized || !equals(header, token)) return json(res, 403, { ok: false, error: '缺少安全令牌，请刷新页面。' })
@@ -94,6 +113,14 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
         let body
         try { body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') } catch { throw new Error('请求 JSON 格式不正确。') }
         if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求体必须是 JSON 对象。')
+        if (url.pathname === '/api/audio/ack') {
+          browserAudio.acknowledge(body)
+          return json(res, 200, { ok: true })
+        }
+        if (url.pathname === '/api/audio/claim') {
+          browserAudio.claim(body.client)
+          return json(res, 200, { ok: true })
+        }
         if (url.pathname === '/api/admin/login') {
           let verified
           try { verified = controller.verifyAdminLogin(body.username, body.password) }
@@ -134,13 +161,14 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
   const url = `http://${host}:${server.address().port}/?token=${token}`
   const close = async () => {
     if (closing) return; closing = true
+    browserAudio.close()
     for (const client of clients) client.end(); clients.clear(); pendingStates.clear()
     await controller.close()
     for (const socket of sockets) socket.destroy()
     await new Promise(resolveClose => server.close(resolveClose))
   }
   controller.on('shutdown', () => setTimeout(() => close(), 100))
-  return { server, controller, token, url, close }
+  return { server, controller, browserAudio, token, url, close }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

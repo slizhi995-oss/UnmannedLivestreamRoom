@@ -20,14 +20,15 @@ async function abortable(operation, signal, cancel = () => {}) {
 }
 
 export class RoomBrowser extends EventEmitter {
-  constructor({ contextFactory, allowedUrl = value => { try { liveRoomUrl(value); return true } catch { return false } } } = {}) {
+  constructor({ contextFactory, headless = process.env.LIVE_ASSISTANT_BROWSER_HEADLESS === '1' || (process.env.LIVE_ASSISTANT_BROWSER_HEADLESS !== '0' && process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY), allowedUrl = value => { try { liveRoomUrl(value); return true } catch { return false } } } = {}) {
     super(); this.contextFactory = contextFactory; this.allowedUrl = allowedUrl
+    this.headless = headless
     this.info = { connected: false, status: 'disconnected', message: '粘贴房间链接后点击“连接直播间”，系统自动读取评论。', chat_found: false, input_found: false, send_found: false, url: '', comments: [] }
     this.readGeneration = null; this.readSequence = null
     this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '请先登录抖音。' }
     this.observedAccounts = new WeakMap()
   }
-  state() { return structuredClone({ ...this.info, account: this.account }) }
+  state() { return structuredClone({ ...this.info, account: this.account, login_mode: this.headless ? 'embedded' : 'browser' }) }
   update(patch) {
     const next = { ...this.info, ...patch }
     if (JSON.stringify(next) !== JSON.stringify(this.info)) { this.info = next; this.emit('state', this.state()) }
@@ -36,9 +37,9 @@ export class RoomBrowser extends EventEmitter {
   async createContext() {
     if (this.contextFactory) return this.contextFactory()
     const directory = join(dataDir(), 'room-browser-profile'); await mkdir(directory, { recursive: true })
-    // The external window and the embedded preview must expose the same page.
-    // bringToFront() cannot show a browser launched in headless mode.
-    const options = { headless: false, viewport: { width: 1280, height: 800 }, locale: 'zh-CN', args: ['--mute-audio'], timeout: 20000 }
+    // Desktop users sign in directly in this persistent browser window. A server
+    // without a display can use the embedded fallback with the same session.
+    const options = { headless: this.headless, viewport: { width: 1280, height: 800 }, locale: 'zh-CN', args: ['--mute-audio'], timeout: 20000 }
     for (const channel of ['msedge', 'chrome', undefined]) {
       try { return await chromium.launchPersistentContext(directory, { ...options, ...(channel ? { channel } : {}) }) }
       catch (error) {
@@ -69,7 +70,7 @@ export class RoomBrowser extends EventEmitter {
     this.observedAccounts.set(page, fingerprint)
     if (snapshot?.account) this.acceptAccount(snapshot.account)
     else if (page === this.accountPage && snapshot?.status === 'login_required' && this.account.logged_in) {
-      this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '抖音登录已失效，请在抖音窗口重新登录。' }
+      this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '抖音登录已失效，请重新打开抖音登录。' }
       this.emit('account-changed'); this.emit('state', this.state())
     }
   }
@@ -105,7 +106,12 @@ export class RoomBrowser extends EventEmitter {
           if (this.accountPage && !this.accountPage.isClosed()) await this.inspectAccount()
           if (this.page && !this.page.isClosed()) await this.inspect()
         })()
-        task.catch(error => this.update({ connected: false, status: 'error', chat_found: false, input_found: false, send_found: false, comments: [], message: error.message })).finally(() => { this.polling = false })
+        task.catch(error => {
+          // Login/verification redirects replace the document while it is read.
+          // The next poll will inspect the new page; this is not a room failure.
+          if (/Execution context was destroyed|Cannot find context with specified id|because of a navigation/i.test(error.message)) return
+          this.update({ connected: false, status: 'error', chat_found: false, input_found: false, send_found: false, comments: [], message: error.message })
+        }).finally(() => { this.polling = false })
       }
     }, 1000)
     this.pollTimer.unref?.()
@@ -115,20 +121,50 @@ export class RoomBrowser extends EventEmitter {
     // Once a room is open, sign in on that exact page, even if its login
     // prompt has not yet been detected. Do not create another live session.
     const liveLogin = this.page && !this.page.isClosed() && desktopRoomUrl(this.page.url())
-    const page = liveLogin ? this.page : this.accountPage && !this.accountPage.isClosed() ? this.accountPage : await this.context.newPage()
+    const page = liveLogin ? this.page : this.accountPage && !this.accountPage.isClosed() ? this.accountPage : this.context.pages().find(page => !page.isClosed() && page.url() === 'about:blank') || await this.context.newPage()
+    await page.bringToFront()
     if (!liveLogin) {
       this.accountPage = page
-      await abortable(page.goto('https://www.douyin.com/', { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
+      // Repeated login clicks should focus the existing form, not reload an
+      // in-progress login or verification challenge.
+      if (!['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(new URL(page.url()).hostname))
+        await abortable(page.goto('https://www.douyin.com/', { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
     }
-    await page.bringToFront()
-    if (!this.account.logged_in || liveLogin) this.account.message = '请在外部抖音窗口点击登录，完成扫码或手机号登录后，回到控制台点击“检测账号”。'
+    await this.inspectAccount(signal)
+    if (!this.account.logged_in || (liveLogin && ['login_required', 'verification'].includes(this.info.status))) await this.openWebLogin(page, signal)
+    if (!this.account.logged_in || liveLogin) this.account.message = this.headless
+      ? '请在下方抖音官方网页完成登录，系统会自动检测登录结果。'
+      : '请在打开的浏览器窗口直接登录抖音，登录成功后会自动进入工作台。'
     await this.inspectAccount(signal); this.startPolling(); this.emit('state', this.state())
     return this.state()
+  }
+  async openWebLogin(page, signal) {
+    signal?.throwIfAborted()
+    // Open the official login form without choosing a login method for the user.
+    const clickVisible = async locator => {
+      const candidates = await locator.all()
+      for (const item of candidates) {
+        signal?.throwIfAborted()
+        if (await item.isVisible()) { await item.click({ timeout: 2500 }); return true }
+      }
+      return false
+    }
+    try {
+      const form = page.locator('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').filter({ hasText: /登录|验证/ })
+        .or(page.locator('[id*="captcha"],iframe[src*="captcha"]'))
+      for (const item of await form.all()) if (await item.isVisible()) return
+      const login = page.getByRole('button', { name: /^(登录|立即登录)$/ }).or(page.getByText(/^登录$/))
+      if (!this.account.logged_in) await login.first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+      await clickVisible(login)
+    } catch (error) {
+      signal?.throwIfAborted()
+      // The user can operate the official page directly if its layout changes.
+    }
   }
   async inspectAccount(signal) {
     signal?.throwIfAborted()
     const pages = [this.accountPage, this.page].filter(page => page && !page.isClosed())
-    if (!pages.length) throw new Error('请先点击“登录抖音”打开外部登录窗口。')
+    if (!pages.length) throw new Error('请先点击“登录抖音”打开官方登录网页。')
     for (const page of pages) {
       if (!this.contextFactory && !['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(new URL(page.url()).hostname)) continue
       const snapshot = await abortable(page.evaluate(() => window.__liveAssistantRoom?.snapshot() || null), signal)
@@ -189,7 +225,7 @@ export class RoomBrowser extends EventEmitter {
   }
   validatePage() {
     if (!this.page || this.page.isClosed()) throw new Error('抖音浏览器会话已关闭，请重新连接直播间。')
-    if (!this.allowedUrl(this.page.url()) || !desktopRoomUrl(this.page.url()) || (this.boundKey && roomKey(this.page.url()) !== this.boundKey)) throw new Error('外部直播窗口已切换到其他页面，请重新连接目标房间。')
+    if (!this.allowedUrl(this.page.url()) || !desktopRoomUrl(this.page.url()) || (this.boundKey && roomKey(this.page.url()) !== this.boundKey)) throw new Error('直播页面已切换到其他页面，请重新连接目标房间。')
   }
   async show(signal) {
     signal?.throwIfAborted()
@@ -213,7 +249,8 @@ export class RoomBrowser extends EventEmitter {
     this.frames ||= new WeakMap()
     const cached = this.frames.get(page)
     if (cached && Date.now() - cached.at < 400) return cached.frame
-    const frame = page.screenshot({ type: 'jpeg', quality: 75, timeout: 5000, animations: 'disabled' })
+    // Preserve animations and input styles on the interactive login page.
+    const frame = page.screenshot({ type: 'jpeg', quality: 75, timeout: 5000, animations: 'allow', caret: 'initial' })
     this.frames.set(page, { at: Date.now(), frame })
     try { return await frame } catch (error) { this.frames.delete(page); throw error }
   }
@@ -308,7 +345,7 @@ export class RoomBrowser extends EventEmitter {
     if (!this.account.logged_in || !this.account.nickname) throw new Error('请先在抖音窗口登录抖音并检测账号。')
     const sendingAccount = this.account.user_id
     const before = await this.snapshot(signal, 0)
-    if (before.status !== 'ready' || !before.input_found) throw new DraftNotVerified('评论输入框尚不可用，等待外部直播窗口登录或发言权限恢复')
+    if (before.status !== 'ready' || !before.input_found) throw new DraftNotVerified('评论输入框尚不可用，等待扫码登录或发言权限恢复')
     const input = this.page.locator('[data-live-assistant-input="true"]')
     let submitted = false, ownedDraft = ''
     const draftText = value => normalize(value).replace(/[\u200b-\u200d\ufeff]/g, '').trim()

@@ -10,7 +10,7 @@ import { FakeRoom } from './fixtures/fake-room.mjs'
 
 const directory = await mkdtemp(join(tmpdir(), 'live-script-ui-'))
 process.env.LIVE_ASSISTANT_DATA = directory
-let hold = false, arrived, release, fail = false, calls = 0
+let hold = false, arrived, release, fail = false, repeated = false, calls = 0
 const model = createServer(async (req, res) => {
   const parts = []; for await (const chunk of req) parts.push(chunk)
   const payload = JSON.parse(Buffer.concat(parts)), parsed = JSON.parse(payload.messages[1].content)
@@ -18,8 +18,9 @@ const model = createServer(async (req, res) => {
   calls++
   if (hold) { arrived?.(); await new Promise(resolve => { release = resolve }) }
   if (!res.destroyed) {
+    const alternatives = ['欢迎来到直播间', '刚进来的朋友看这里', '日常出门可以看看这款杯子']
     const segments = fail ? [null] : [
-      `大家好，我是AI直播助理，今天根据${doc?.filename || '商品资料'}为您介绍星河随行杯。`,
+      `大家好，我是AI直播助理，${alternatives[repeated ? 0 : calls % alternatives.length]}，今天根据${doc?.filename || '商品资料'}为您介绍星河随行杯。`,
       '轻巧便携，容量350毫升，售价19元/个，请核对下单页。',
       '有问题可以在评论区提问。',
     ]
@@ -49,21 +50,40 @@ try {
   await page.waitForFunction(() => document.getElementById('knowledgeUploadStatus').textContent.includes('已入库 1'))
 
   await page.locator('.nav-item[data-tab="product"]').click()
+  const assertResultVisible = async visible => {
+    for (const selector of ['#scriptGenerationResult', '#inpProdPoints', '#btnTrySpeech', '#segmentPreviewList', '#segmentCountBadge']) {
+      assert.equal(await page.locator(selector).isVisible(), visible, selector)
+    }
+  }
+  await assertResultVisible(false)
   assert.equal(await page.locator('#inpProdName, #inpProdPrice, #inpProdBrand, #inpProdDescription').count(), 0)
-  await page.locator('#inpProdPoints').fill('')
+  assert.equal(await page.locator('#inpScriptCount').inputValue(), '3')
+  await page.locator('#inpScriptCount').selectOption('1')
   // Generating without selecting a knowledge doc shows guidance.
   await page.locator('#btnGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('勾选至少一份知识库文档'))
+  await assertResultVisible(false)
 
   await page.locator('input[name="script_knowledge_doc"]').first().check()
+  await assertResultVisible(false)
+  fail = true
   await page.locator('#btnGenerateScript').click()
+  await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('格式不正确'))
+  await assertResultVisible(false)
+  fail = false; hold = true
+  let began = new Promise(resolve => { arrived = resolve })
+  await page.locator('#btnGenerateScript').click(); await began
+  await assertResultVisible(false)
+  release(); hold = false
   await page.waitForFunction(() => document.getElementById('inpProdPoints').value.includes('19元/个'))
+  await assertResultVisible(true)
   assert.equal(await page.locator('#segmentCountBadge').textContent(), '3 段')
   assert.equal(await page.locator('#workspacePage').getAttribute('data-dirty'), 'true')
   await page.locator('#btnSaveProduct').click(); await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
   await page.reload(); await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value.includes('19元/个'))
   await page.locator('#btnWelcomeLogin').click()
   await page.locator('.nav-item[data-tab="product"]').click()
+  await assertResultVisible(true)
   assert.match(await page.locator('#inpProdPoints').inputValue(), /350毫升/)
 
   // Saving an empty script generates from selected docs and saves it without manual writing.
@@ -75,7 +95,7 @@ try {
 
   // Typing during a slow generation must keep that newer content.
   hold = true
-  let began = new Promise(resolve => { arrived = resolve })
+  began = new Promise(resolve => { arrived = resolve })
   await page.locator('#btnGenerateScript').click(); await began
   await page.locator('#inpProdPoints').fill('用户在生成期间编辑的新稿')
   release(); hold = false
@@ -109,7 +129,7 @@ try {
   await page.locator('#inpLiveScript').fill('')
   await page.locator('#btnLiveGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('inpLiveScript').value.includes('19元/个'))
-  assert.equal(await page.locator('#liveScriptCount').textContent(), '3 段')
+  assert.equal(await page.locator('#liveScriptCount').textContent(), '9 段')
   await page.locator('#btnApplyLiveScript').click()
   await page.waitForFunction(() => document.getElementById('liveScriptStatus').textContent.includes('已保存'))
   assert.match(controller.product.points, /19元\/个/)
@@ -117,6 +137,25 @@ try {
   await page.locator('#btnStop').click()
   await page.waitForFunction(() => document.getElementById('tab-overview').getAttribute('data-stage') === 'prepare')
 
+  await page.locator('.nav-item[data-tab="product"]').click()
+  await page.locator('#inpScriptCount').selectOption('3')
+  await page.locator('#btnGenerateScript').click()
+  await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('生成 3 组、9 段'))
+  assert.equal(await page.locator('#segmentCountBadge').textContent(), '9 段')
+  const combined = await page.locator('#inpProdPoints').inputValue()
+  assert.equal(new Set(combined.split('\n').filter((_, i) => i % 3 === 0)).size, 3)
+  await page.locator('#btnSaveProduct').click()
+  await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
+  assert.equal(controller.product.points, combined)
+  await assert.rejects(controller.action('/api/generate-script', { script_count: 0 }), /1～5/)
+  repeated = true
+  await page.locator('#btnGenerateScript').click()
+  await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('重复话术'))
+  assert.equal(await page.locator('#inpProdPoints').inputValue(), combined)
+  assert.equal(controller.product.points, combined)
+  await page.locator('#btnClearSelectedDocs').click()
+  await assertResultVisible(false)
+  assert.equal(await page.locator('#inpProdPoints').inputValue(), '')
   assert.deepEqual(errors, [])
   const report = { generation: 'passed', liveWorkbenchGeneration: 'passed', automaticGenerationOnSave: 'passed', persistence: 'passed', editsDuringGeneration: 'preserved', failuresAndCancellation: 'preserved', modelRequests: calls, errors }
   await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2))

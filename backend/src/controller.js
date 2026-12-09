@@ -93,7 +93,7 @@ export class AssistantController extends EventEmitter {
     }
     this.voice.clone_state = this.cloneState()
     if (hotkey) this.hotkey = this.bridge.watchHotkey(() => this.stop(), e => this.record('error', `F8 全局停止监听失败：${e.message}`))
-    this.record('log', '就绪。登录抖音并连接房间后自动读取评论；F8 可全局停止。')
+    this.record('log', '就绪。登录抖音并连接房间后自动读取评论；' + (process.platform === 'win32' ? 'F8 可全局停止。' : '可点击页面“停止”结束运行。'))
     if (warning) this.record('error', warning)
     return this
   }
@@ -331,7 +331,19 @@ export class AssistantController extends EventEmitter {
       const documents = this.knowledge.getDocumentsByIds(docIds)
       const { product, settings, key } = await this.parse(body, { requireScript: false })
       if (!settings.base_url || !settings.model) throw new Error('请先在 Admin 管理后台配置 AI 模型地址和模型名称，再生成话术。')
-      const result = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '', settings).generateScript(product, signal, documents), { allowWhileRunning: true })
+      const count = body.script_count ?? 1
+      if (!Number.isInteger(count) || count < 1 || count > 5) throw new Error('生成话术数量应为 1～5 的整数。')
+      const result = await this.job(async signal => {
+        const client = new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '', settings)
+        const scripts = [], segments = []
+        for (let i = 0; i < count; i++) {
+          signal.throwIfAborted()
+          const draft = await client.generateScript(product, signal, documents, scripts)
+          if (scripts.some(text => text.replace(/\s+/gu, '') === draft.script.replace(/\s+/gu, ''))) throw new Error('AI 生成了重复话术，请重新生成。')
+          scripts.push(draft.script); segments.push(...draft.segments)
+        }
+        return { script_count: count, scripts, segments, script: segments.join('\n') }
+      }, { allowWhileRunning: true })
       // Return a draft. The browser applies it only if its source fields are unchanged.
       // Existing saved scripts stay intact until the user saves the resulting form.
       this.record('log', `话术生成依据：${documents[0].filename}`)
@@ -391,7 +403,7 @@ export class AssistantController extends EventEmitter {
       const probe = await this.job(async signal => {
         const result = await this.bridge.call('probe', {}, signal)
         this.probe = { languages: result.languages || [], voices: result.voices || [] }
-        this.record('log', 'OCR 语言：' + this.probe.languages.join('、')); this.record('log', '可用语音：' + this.probe.voices.join('、'))
+        this.record('log', '网页评论读取无需 OCR。'); this.record('log', '可用系统语音：' + (this.probe.voices.join('、') || '无'))
         return this.probe
       })
       return stateResult({ probe })
@@ -431,10 +443,10 @@ export class AssistantController extends EventEmitter {
     }
     if (path === '/api/open-data') { await mkdir(dataDir(), { recursive: true }); await this.bridge.call('open', { path: dataDir() }); return { path: dataDir() } }
     if (['/api/try-speech', '/api/test-tablet-audio', '/api/voice/try'].includes(path)) {
-      const parsed = await this.parse(body)
+      const parsed = await this.parse(body, { requireScript: path !== '/api/voice/try' })
       if (path === '/api/voice/try') parsed.settings.speech_provider = 'cosyvoice'
       const speaker = new SpeechService(parsed.settings, this.bridge, parsed.voiceKey)
-      const text = path === '/api/test-tablet-audio' ? '这是直播助理的收音测试。请检查平板是否能清晰收到电脑音箱的声音。' : broadcastSegments(parsed.product)[0]
+      const text = path === '/api/test-tablet-audio' ? '这是直播助理的收音测试。请检查平板是否能清晰收到电脑音箱的声音。' : broadcastSegments(parsed.product)[0] || '你好，这是我的直播音色，欢迎来到直播间。'
       const result = await this.job(signal => speaker.speak(text, signal), { background: true })
       return stateResult(result)
     }
@@ -468,6 +480,16 @@ export class AssistantController extends EventEmitter {
       const target = join(directory, basename(String(body.filename), extension).replace(/[^A-Za-z0-9\u4e00-\u9fff_-]/gu, '_').slice(0, 40) + '_' + randomUUID() + extension)
       await writeFile(target, data)
       try { return stateResult(await this.sample(target)) } catch (e) { await unlink(target); throw e }
+    }
+    if (path === '/api/voice/select') {
+      this.assertIdle()
+      const incoming = body.settings || {}
+      const settings = Object.fromEntries(['clone_voice_id', 'clone_speed'].filter(key => key in incoming).map(key => [key, incoming[key]]))
+      settings.speech_provider = 'cosyvoice'
+      const parsed = await this.parse({ settings, sync_profile_binding: true }, { requireScript: false })
+      validateSpeechSettings(parsed.settings)
+      await this.save(parsed)
+      return stateResult()
     }
     if (path.startsWith('/api/voice/')) {
       this.assertIdle()

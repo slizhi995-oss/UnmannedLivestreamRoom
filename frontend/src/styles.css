@@ -902,6 +902,15 @@ kbd {
 
 .badge-neutral { background: var(--bg-muted); color: var(--text-secondary); }
 .badge-info { background: var(--primary-soft); color: var(--primary); }
+
+#scriptGenerationResult {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#scriptGenerationResult[hidden],
+#segmentCountBadge[hidden] { display: none; }
 .badge-success { background: var(--success-soft); color: var(--success); }
 .badge-warning { background: var(--warning-soft); color: var(--warning); }
 .badge-danger { background: var(--danger-soft); color: var(--danger); }
@@ -1927,9 +1936,9 @@ input:focus, textarea:focus, select:focus {
 .room-view-placeholder { padding: 64px 16px; margin: 0; text-align: center; color: #a0a8bb; }
 .room-view-input { display: grid; gap: 8px; margin-top: 14px; }
 .room-view-input input { min-width: 0; flex: 1; }
-.room-view-dialog { width: min(1200px, 95vw); max-width: 95vw; max-height: 94vh; padding: 0; border: 0; border-radius: 16px; background: #141922; color: #e5e7eb; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
-.room-view-dialog::backdrop { background: #000a; }
-.room-view-dialog .card { margin: 0; }
+.douyin-inline-login { width: 100%; min-width: 0; padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-surface); }
+.douyin-inline-login .room-view-input { margin-bottom: 14px; }
+#workspaceLoginMount:has(.douyin-inline-login:not([hidden])) { margin-bottom: 20px; }
 @media (max-width: 1180px) {
   .readiness-grid, .form-grid-4, .kpi-grid-6 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2008,3 +2017,36 @@ input:focus, textarea:focus, select:focus {
 .knowledge-sources { display: grid; gap: 14px; margin-top: 18px; }
 .knowledge-source { border: 1px solid var(--border, #e5e7eb); border-radius: 12px; box-shadow: var(--shadow-xs); padding: 16px; overflow-wrap: anywhere; }
 .knowledge-source p { white-space: pre-wrap; margin-top: 10px; line-height: 1.7; font-size: 14px; }
+
+/* Select and preview example / cloned voices in one row. */
+.voice-choice-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.voice-choice { min-width: 0; }
+.voice-select-player { position: relative; min-width: 0; }
+.voice-select-player select { min-width: 0; width: 100%; padding-right: 56px; text-overflow: ellipsis; }
+.voice-play-icon { position: absolute; right: 24px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; box-shadow: none; background: transparent; display: inline-flex; align-items: center; justify-content: center; z-index: 1; }
+.voice-select-player .voice-play-icon:hover { background: var(--primary-soft); color: var(--primary); }
+.voice-play-icon .voice-stop-symbol { display: none; }
+.voice-play-icon[aria-pressed="true"] .voice-play-symbol { display: none; }
+.voice-play-icon[aria-pressed="true"] .voice-stop-symbol { display: block; }
+.voice-choice.is-active label { color: var(--primary); }
+.voice-choice.is-active select { border-color: var(--primary); }
+.voice-apply-row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+.voice-speed-setting { max-width: 210px; flex: 1 1 150px; margin-bottom: 0; }
+@media (max-width: 480px) { .voice-choice-pair { gap: 10px; } }
+
+/* Upload cloned voices from the same picker card. */
+.voice-choice-label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; min-height: 26px; }
+.voice-choice-title { display: flex; align-items: center; gap: 6px; }
+.voice-choice-label .voice-upload-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 6px; font-size: 12px; color: var(--primary); }
+.voice-upload-toggle[aria-expanded="true"] { background: var(--primary-soft); }
+.voice-upload-panel { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-subtle); }
+.voice-upload-panel[hidden] { display: none; }
+.voice-upload-panel .inline-action-bar, .voice-upload-panel .upload-zone-row { flex-wrap: wrap; }
+.voice-upload-panel .hint-inline { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .voice-choice-title .badge { display: none; }
+  .voice-choice-label { min-height: 52px; align-content: flex-end; }
+  .voice-upload-panel { padding: 12px; }
+}
+
+.browser-audio-control { position: fixed; left: 16px; bottom: 12px; z-index: 80; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; max-width: calc(100vw - 32px); padding: 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card, #fff); color: var(--text-muted, #64748b); font-size: 12px; box-shadow: var(--shadow-xs); }

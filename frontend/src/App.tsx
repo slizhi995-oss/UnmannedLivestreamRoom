@@ -1,3 +1,4 @@
+import { BrowserAudioPlayer } from "@/components/browser-audio-player"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -73,6 +74,7 @@ export default function App() { return (<>
 
     
     <main className={"main-content"}>
+      <div id="workspaceLoginMount" />
       
       <section className={"tab-panel active"} id={"tab-overview"} data-stage="prepare">
         <div className={"overview-flip-scene"}>
@@ -203,7 +205,7 @@ export default function App() { return (<>
             <Card className={"card"} id={"scriptGenerationCard"}>
               <div className={"card-header"}>
                 <h2>{"话术生成"}</h2>
-                <Badge className={"badge badge-info"} id={"segmentCountBadge"}>{"0 段"}</Badge>
+                <Badge className={"badge badge-info"} id={"segmentCountBadge"} hidden={true}>{"0 段"}</Badge>
               </div>
               <div className={"script-knowledge-box"} id={"scriptKnowledgeSection"}>
                 <div className={"script-knowledge-head"}>
@@ -219,18 +221,24 @@ export default function App() { return (<>
                 <p className="hint-line" id="scriptKnowledgeSelection" role="status">当前未选择商品文档；每次只使用一份文档。</p>
               </div>
               <div className={"btn-row"}>
+                <Label htmlFor="inpScriptCount">生成话术数量</Label>
+                <select id="inpScriptCount" defaultValue="3" aria-label="生成话术数量">
+                  {[1, 2, 3, 4, 5].map(count => <option key={count} value={count}>{count} 组不同话术</option>)}
+                </select>
                 <Button className={"btn btn-primary"} id={"btnGenerateScript"} type={"button"}>{"AI 生成话术"}</Button>
               </div>
-              <p className={"hint-line"} id={"scriptGenerationStatus"} role={"status"} aria-live={"polite"}>{"选择当前商品文档后，AI 生成简短、自然的产品介绍；具体问题在评论提问时检索文档回答。"}</p>
-              <div className={"form-group"}>
-                <Label htmlFor={"inpProdPoints"}>{"循环语音播报稿 · 每行一段，末段播完后自动从第一段循环 "}<span className={"req"}>{"*"}</span></Label>
-                <Textarea id={"inpProdPoints"} rows={8} placeholder={"选择知识库文档并点击“AI 生成话术”自动填写，也可以自行编辑；每行一段…"}></Textarea>
+              <p className={"hint-line"} id={"scriptGenerationStatus"} role={"status"} aria-live={"polite"}>{"选择当前商品文档后，AI 生成多组不同表达的产品介绍，依次播放完后循环；具体问题在评论提问时检索文档回答。"}</p>
+              <div id="scriptGenerationResult" hidden={true}>
+                <div className={"form-group"}>
+                  <Label htmlFor={"inpProdPoints"}>{"循环语音播报稿 · 每行一段，末段播完后自动从第一段循环 "}<span className={"req"}>{"*"}</span></Label>
+                  <Textarea id={"inpProdPoints"} rows={8} placeholder={"选择知识库文档并点击“AI 生成话术”自动填写，也可以自行编辑；每行一段…"}></Textarea>
+                </div>
+                <div className={"btn-row"}>
+                  <Button className={"btn btn-primary-soft"} id={"btnTrySpeech"} type={"button"}>{"试听第一段"}</Button>
+                  <span className={"hint-inline"}>{"使用当前直播播报音色朗读"}</span>
+                </div>
+                <div className={"segment-preview-list"} id={"segmentPreviewList"}></div>
               </div>
-              <div className={"btn-row"}>
-                <Button className={"btn btn-primary-soft"} id={"btnTrySpeech"} type={"button"}>{"试听第一段"}</Button>
-                <span className={"hint-inline"}>{"使用当前直播播报音色朗读"}</span>
-              </div>
-              <div className={"segment-preview-list"} id={"segmentPreviewList"}></div>
             </Card>
           </div>
         </div>
@@ -288,6 +296,7 @@ export default function App() { return (<>
     </main>
   </div>
 
+  <BrowserAudioPlayer />
   <AdminPortal />
   <RoomView target="login" />
   <div className={"toast-stack"} id={"toastStack"} aria-live={"polite"}></div>

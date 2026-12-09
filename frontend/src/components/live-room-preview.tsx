@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { MonitorPlay, Maximize2, Radio, ExternalLink } from 'lucide-react'
 import { openRoomView } from './room-view'
+import { useRoomFrames } from './use-room-frames'
 
 type RoomState = { url?: string; status?: string; message?: string }
 
@@ -9,15 +10,13 @@ export function LiveRoomPreview() {
   const [room, setRoom] = useState<RoomState>({})
   const [liveStage, setLiveStage] = useState(false)
   const [visible, setVisible] = useState(false)
-  const [source, setSource] = useState('')
-  const [error, setError] = useState('')
-  const [updated, setUpdated] = useState('')
   const [retry, setRetry] = useState(0)
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState('')
   const [running, setRunning] = useState(false)
   const [loggingIn, setLoggingIn] = useState(false)
   const connected = !!room.url && !['disconnected', 'connecting'].includes(room.status || '')
+  const { source, error, updated, setError } = useRoomFrames('room', visible && connected && liveStage, `${room.url || ''}:${retry}`)
 
   useEffect(() => {
     setLiveStage(document.getElementById('tab-overview')?.dataset.stage === 'live')
@@ -35,38 +34,6 @@ export function LiveRoomPreview() {
     return () => { observer.disconnect(); window.removeEventListener('assistant-room-state', state); window.removeEventListener('assistant-workspace-stage', stage) }
   }, [])
 
-  useEffect(() => {
-    setSource(''); setUpdated(''); setError('')
-    if (!visible || !connected || !liveStage) return
-    const abort = new AbortController()
-    let timer: ReturnType<typeof setTimeout>, currentUrl = ''
-    const refresh = async () => {
-      try {
-        if (document.visibilityState === 'hidden') return
-        const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
-        const response = await fetch('/api/room/view/frame?target=room', {
-          headers: { 'X-Assistant-Token': token }, signal: abort.signal, cache: 'no-store',
-        })
-        if (!response.ok) throw new Error((await response.json()).error || '画面暂时不可用')
-        const next = URL.createObjectURL(await response.blob())
-        if (abort.signal.aborted) { URL.revokeObjectURL(next); return }
-        const previous = currentUrl; currentUrl = next
-        setSource(next); setError(''); setUpdated(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
-        if (previous) URL.revokeObjectURL(previous)
-      } catch (err) {
-        if (!abort.signal.aborted) {
-          setError((err as Error).message); setSource(''); setUpdated('')
-          if (currentUrl) URL.revokeObjectURL(currentUrl)
-          currentUrl = ''
-        }
-      } finally {
-        if (!abort.signal.aborted) timer = setTimeout(refresh, 650)
-      }
-    }
-    refresh()
-    return () => { abort.abort(); clearTimeout(timer); if (currentUrl) URL.revokeObjectURL(currentUrl) }
-  }, [visible, connected, liveStage, room.url, retry])
-
   return <section className="card live-room-preview" id="liveRoomPreview" ref={container}>
     <div className="card-header">
       <h2><Radio size={17} aria-hidden="true" />直播间画面</h2>
@@ -79,10 +46,11 @@ export function LiveRoomPreview() {
             const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
             const response = await fetch('/api/room/show', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token }, body: '{}' })
             const result = await response.json()
-            if (!response.ok || result.ok === false) throw new Error(result.error || '无法打开直播窗口')
+            if (!response.ok || result.ok === false) throw new Error(result.error || '无法打开直播画面')
+            window.dispatchEvent(new CustomEvent('assistant-room-view', { detail: 'room' }))
           } catch (err) { setOpenError((err as Error).message) }
           finally { setOpening(false) }
-        }}><ExternalLink size={14} aria-hidden="true" />{opening ? '正在打开…' : '打开外部直播窗口'}</button>
+        }}><ExternalLink size={14} aria-hidden="true" />{opening ? '正在打开…' : '打开直播间操作画面'}</button>
         <button className="btn btn-outline btn-sm" disabled={!source} onClick={() => {
           const action = document.fullscreenElement ? document.exitFullscreen() : container.current?.requestFullscreen()
           action?.catch(() => setError('当前浏览器无法进入全屏，请使用浏览器缩放查看。'))
@@ -94,8 +62,8 @@ export function LiveRoomPreview() {
       <button className="btn btn-primary-soft btn-sm" disabled={loggingIn} onClick={async () => {
         setLoggingIn(true); setOpenError('')
         try {
+          const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
           if (running) {
-            const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
             const response = await fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token }, body: '{}' })
             const result = await response.json()
             if (!response.ok || result.ok === false) throw new Error(result.error || '停止运行失败，请先点击顶部停止')
@@ -112,7 +80,11 @@ export function LiveRoomPreview() {
             }
             if (stopped) window.dispatchEvent(new CustomEvent('assistant-room-state', { detail: stopped }))
           }
-          openRoomView('login')
+          const response = await fetch('/api/douyin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token }, body: '{}' })
+          const result = await response.json()
+          if (!response.ok || result.ok === false) throw new Error(result.error || '无法打开登录网页')
+          if (result.state) window.dispatchEvent(new CustomEvent('assistant-room-state', { detail: result.state }))
+          if (result.room?.login_mode === 'embedded') openRoomView('login')
         } catch (err) { setOpenError((err as Error).message) }
         finally { setLoggingIn(false) }
       }}>{running ? '停止并登录当前直播页' : '登录当前直播页'}</button>

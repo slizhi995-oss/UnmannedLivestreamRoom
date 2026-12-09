@@ -118,7 +118,7 @@ export function installRoomReader() {
     if (displaced) { status = 'session_conflict'; message = '抖音提示同一账号在其他直播标签看播，当前页面已退出，无法读取评论。点击“连接直播间”恢复；请保留一个直播标签。' }
     else if (ended) { status = 'ended'; message = '直播已结束或尚未开播，请检查房间链接。' }
     else if (verification) { status = 'verification'; message = '直播页面需要验证，请在外部直播窗口手动完成。' }
-    else if (loginDialog || loginInput || loginComposer) { status = 'login_required'; message = '请在外部直播窗口登录，完成后会自动检测评论区。' }
+    else if (loginDialog || loginInput || loginComposer) { status = 'login_required'; message = '请点击登录当前直播页，在官方网页完成登录后会自动检测评论区。' }
     // Only explicit self-account/navigation areas may identify the logged-in user.
     // Room host cards and comment nicknames must never be used as login identity.
     const self = document.querySelector('[data-e2e="user-self"],header [data-e2e="user-info"],nav [data-e2e="user-info"],header [data-e2e="user-profile"],[data-e2e="top-nav"] [data-e2e="user-info"]')

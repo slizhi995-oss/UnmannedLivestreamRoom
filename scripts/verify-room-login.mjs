@@ -12,7 +12,7 @@ const directory = await mkdtemp(join(tmpdir(), 'live-room-login-'))
 process.env.LIVE_ASSISTANT_DATA = directory
 const fixture = await readFile(new URL('./fixtures/room.html', import.meta.url), 'utf8')
 const browser = await chromium.launch({ headless: true })
-const room = new RoomBrowser({ contextFactory: async () => {
+const room = new RoomBrowser({ headless: false, contextFactory: async () => {
   const context = await browser.newContext({ offline: true })
   await context.route('**/*', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: fixture }))
   return context
@@ -45,7 +45,7 @@ try {
   await page.locator('#btnWelcomeLogin').click()
   await page.locator('#btnStart').click()
   await page.waitForFunction(() => document.querySelector('#liveRoomPreview img')?.naturalWidth > 0)
-  await page.getByRole('button', { name: '打开外部直播窗口', exact: true }).click()
+  await page.getByRole('button', { name: '打开直播间操作画面', exact: true }).click()
   assert.equal(shows, 1)
   assert.equal(room.context.pages().length, count)
 
@@ -59,23 +59,26 @@ try {
   await room.inspect()
   assert.equal(room.account.logged_in, true)
   assert.equal(room.state().status, 'login_required')
+  const loginResponse = page.waitForResponse(response => response.url().endsWith('/api/douyin/login'))
   await page.getByRole('button', { name: '停止并登录当前直播页', exact: true }).click()
-  await page.locator('dialog[open]').waitFor()
-  await page.waitForFunction(() => !document.querySelector('#loginPageText').disabled)
+  assert.equal((await loginResponse).status(), 200)
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  assert.equal(await page.locator('#loginPageText').count(), 0, '浏览器直接登录不应显示额外文字输入框')
   assert.equal(controller.engine.running, false)
   assert.equal(room.viewPage('login'), livePage)
-  await page.getByRole('button', { name: '完成登录，检测账号', exact: true }).click()
-  await page.getByText('当前直播页仍需登录，请在直播页完成登录后再检测。', { exact: true }).waitFor()
-  assert.equal(await page.locator('dialog[open]').count(), 1, '已识别账号不能提前关闭仍需登录的直播页')
+  await room.inspectAccount()
+  assert.equal(room.state().status, 'login_required')
+  assert.equal(room.state().login_mode, 'browser')
+  assert.equal(await page.locator('#embeddedDouyinLogin').isVisible(), false)
   assert.equal(room.context.pages().length, count)
 
-  // Completing login restores collection on the same page and closes the dialog.
+  // Completing login restores collection on the same page and hides the panel.
   await livePage.evaluate(() => {
     document.getElementById('composer').innerHTML = window.savedComposer
     window.addComment('恢复后的观众', '怎么选笔', 'recovered-comment')
   })
   await room.inspectAccount()
-  await page.locator('dialog[open]').waitFor({ state: 'hidden' })
+  await page.locator('#embeddedDouyinLogin').waitFor({ state: 'hidden' })
   assert.equal(room.state().status, 'ready')
   await page.locator('#btnStart').click()
   await page.waitForFunction(() => document.querySelector('#liveRoomPreview img')?.naturalWidth > 0)
@@ -84,7 +87,7 @@ try {
   assert.deepEqual(errors, [])
   await mkdir('artifacts/room-login', { recursive: true })
   await page.screenshot({ path: 'artifacts/room-login/recovered.png', animations: 'disabled' })
-  console.log('PASS: 同页登录、外部窗口复用、停止后登录、未登录时保留窗口、登录后恢复评论；未访问外网或发送评论。')
+  console.log('PASS: 浏览器直接登录、复用当前直播页、停止后登录、没有额外登录输入框、登录后恢复评论；未访问外网或发送评论。')
 } finally {
   await app.close()
   await browser.close()

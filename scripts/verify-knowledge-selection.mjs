@@ -57,6 +57,8 @@ try {
   await page.goto(app.url)
   await page.locator('#btnWelcomeLogin').click()
   await page.locator('.nav-item[data-tab="product"]').click()
+  // This fixture returns one fixed script per product; avoid requesting duplicate groups.
+  await page.locator('#inpScriptCount').selectOption('1')
   const highlightBox = page.locator(`input[name="script_knowledge_doc"][value="${highlight.id}"]`)
   const pencilBox = page.locator(`input[name="script_knowledge_doc"][value="${pencil.id}"]`)
   const steelBox = page.locator(`input[name="script_knowledge_doc"][value="${steel.id}"]`)
@@ -70,6 +72,7 @@ try {
   // Switching documents must clear both script editors and send only pencil facts.
   // Directly select the new product without manually clearing the previous choice.
   await pencilBox.check()
+  assert.equal(await page.locator('#scriptGenerationResult').isVisible(), false)
   assert.equal(await highlightBox.isChecked(), false)
   assert.equal(await page.locator('input[name="script_knowledge_doc"]:checked').count(), 1)
   assert.match(await page.locator('#scriptKnowledgeSelection').textContent(), /铅笔.md/)
@@ -77,12 +80,14 @@ try {
   assert.equal(await page.locator('#inpLiveScript').inputValue(), '')
   await page.locator('#btnGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('inpProdPoints').value.includes('木杆铅笔'))
+  assert.equal(await page.locator('#scriptGenerationResult').isVisible(), true)
   assert.doesNotMatch(await page.locator('#inpProdPoints').inputValue(), /荧光笔/)
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /荧光笔|29元/)
   await page.locator('#btnSaveProduct').click()
   await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
   await page.reload(); await page.locator('#btnWelcomeLogin').click()
   await page.locator('.nav-item[data-tab="product"]').click()
+  await page.locator('#inpScriptCount').selectOption('1')
   assert.equal(await pencilBox.isChecked(), true)
   assert.equal(await highlightBox.isChecked(), false)
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'config.json'))).settings.knowledge_doc_ids, [pencil.id])
@@ -127,6 +132,7 @@ try {
   release(); hold = false
   await page.waitForFunction(() => !document.getElementById('btnGenerateScript').disabled)
   assert.equal(await page.locator('#inpProdPoints').inputValue(), '')
+  assert.equal(await page.locator('#scriptGenerationResult').isVisible(), false)
 
   // The running comment engine reads updated scope and aborts in-flight old replies.
   await controller.action('/api/knowledge/select', { knowledge_doc_ids: [highlight.id] })
