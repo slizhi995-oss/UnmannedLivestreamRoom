@@ -257,7 +257,13 @@ try {
   const controlsPage = await browser.newPage({ viewport: { width: 1500, height: 1100 } })
   controlsPage.on('pageerror', error => errors.push(error.message))
   await controlsPage.addInitScript(() => {
-    window.EventSource = class { addEventListener() {} close() {} }
+    // Suppress state pushes while retaining the real audio connection required by Start.
+    const NativeEventSource = window.EventSource
+    window.EventSource = class extends NativeEventSource {
+      addEventListener(type, listener, options) {
+        if (type !== 'state') super.addEventListener(type, listener, options)
+      }
+    }
   })
   await controlsPage.goto(app.url)
   await controlsPage.waitForFunction(() => document.getElementById('inpProdPoints')?.value)
