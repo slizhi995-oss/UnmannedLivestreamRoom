@@ -1,5 +1,16 @@
 .welcome-page[hidden], .app-shell[hidden], .welcome-page [hidden] { display: none !important; }
 
+#welcomeLoginMount { width: 100%; min-width: 0; }
+#welcomeLoginMount:empty { display: none; }
+.welcome-page .douyin-inline-login { margin-top: 16px; color: #f8fafc; border-color: rgba(255, 255, 255, .16); background: rgba(10, 14, 26, .88); backdrop-filter: blur(16px); }
+.welcome-page .douyin-inline-login .hint-line { color: #bbc4d3; line-height: 1.7; white-space: normal; }
+.welcome-page .douyin-inline-login .btn { white-space: normal; }
+.welcome-page .douyin-inline-login .btn-ghost, .welcome-page .douyin-inline-login .card-header h2 { color: #e2e8f0; }
+.welcome-page:has(.douyin-inline-login:not([hidden])) .welcome-content { width: min(980px, 100%); }
+.welcome-page #welcomeLoginMount { max-width: 980px; }
+.welcome-page--v1:has(.douyin-inline-login:not([hidden])) { flex-direction: column; justify-content: center; }
+.welcome-page--v1:has(.douyin-inline-login:not([hidden])) .welcome-login-card { width: min(980px, 100%); }
+
 /* ==========================================================================
    Shared Welcome Base & Canvas Stage
    ========================================================================== */

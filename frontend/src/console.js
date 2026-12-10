@@ -1,6 +1,6 @@
+import { browserAudioClientId } from './components/browser-audio-player'
 import { createAdminController } from './admin-controller'
 import { createKnowledgeController } from './knowledge-controller'
-import { openRoomView } from './components/room-view'
 import { COSYVOICE_PRESET_CATEGORIES, COSYVOICE_PRESET_VOICES, findPresetVoice } from '../../shared/cosyvoice-voices.mjs'
 import { HOST_PERSONAS, validatePersona } from '../../shared/host-personas.mjs'
 
@@ -21,14 +21,19 @@ export function initializeConsole() {
   let logFilter = "all";
   let sse = null;
   let scriptGenerating = false;
-  let welcomeIntent = "initial";
+  let scriptResultReady = false;
   let welcomePhase = "idle";
   let loginRequestPending = false;
+  let logoutRequestPending = false;
+  let authOperation = 0;
   let adminReturnTarget = "workspace";
   let presetVoices = COSYVOICE_PRESET_VOICES;
   let presetCategories = COSYVOICE_PRESET_CATEGORIES;
   let presetServiceReady = false;
   let selectedVoiceId = null;
+  let exampleVoiceId = "", cloneVoiceId = "", clonePreviewVoiceId = "";
+  let voiceSelectionPending = false;
+  let voiceDraftDirty = false;
   let presetFilterCategory = "all";
   let presetFilterQuery = "";
   let lastPresetRenderKey = "";
@@ -62,7 +67,6 @@ export function initializeConsole() {
       showWelcome();
       return false;
     }
-    welcomeIntent = "entered";
     $("welcomePage").hidden = true;
     $("adminPage").hidden = true;
     $("workspacePage").hidden = false;
@@ -136,19 +140,29 @@ export function initializeConsole() {
 
   function renderAccountEntries(account, busy) {
     const loggedIn = !!account.logged_in;
-    $("btnWelcomeLogin").disabled = !loggedIn && (busy || loginRequestPending);
+    const loggingOut = logoutRequestPending || serverState?.runtime?.logging_out;
+    $("btnWelcomeLogin").disabled = loggingOut || !loggedIn && (busy || loginRequestPending);
     $("btnWelcomeLogin").setAttribute("aria-busy", String(loginRequestPending));
     $("btnWelcomeCheckLogin").disabled = busy || loginRequestPending;
-    $("welcomeLoginLabel").textContent = loggedIn ? "继续进入工作台" : (loginRequestPending ? "正在打开抖音…" : "抖音账号登录");
+    $("welcomeLoginLabel").textContent = loggedIn ? "继续进入工作台" : (loginRequestPending ? "正在打开登录网页…" : "抖音账号登录");
+    if ($("mobileAccountNickname")) $("mobileAccountNickname").textContent = loggedIn ? account.nickname || "抖音用户" : "未登录";
+    for (const id of ["btnDouyinLogout", "btnMobileDouyinLogout", "btnWelcomeLogout"]) {
+      const button = $(id);
+      if (!button) continue;
+      button.hidden = !loggedIn && !loggingOut && !(id === "btnWelcomeLogout" && (loginRequestPending || welcomePhase === "waiting"));
+      button.disabled = !!loggingOut;
+      button.textContent = loggingOut ? "正在退出…" : loggedIn ? "退出登录" : "取消登录";
+    }
     if (loggedIn) {
       $("welcomeAuthStatus").hidden = true;
       $("btnWelcomeCheckLogin").hidden = true;
-      if (welcomeIntent === "login" && !$("welcomePage").hidden) {
+      // Account confirmation can arrive from a restored session or another
+      // tab, without this page having initiated the login request.
+      if (!loggingOut && !isAdminRoute() && !$("welcomePage").hidden) {
         enterWorkspace();
       }
     } else {
       if (!$("workspacePage").hidden) {
-        welcomeIntent = "initial";
         welcomePhase = "idle";
         showWelcome();
         $("welcomeAuthStatus").hidden = false;
@@ -157,7 +171,7 @@ export function initializeConsole() {
         $("btnWelcomeCheckLogin").hidden = true;
       } else if (welcomePhase === "waiting") {
         $("welcomeAuthStatus").hidden = false;
-        $("welcomeAuthStatus").textContent = account.message || "请在抖音页面完成登录。";
+        $("welcomeAuthStatus").textContent = account.message || "请在打开的浏览器窗口登录抖音。";
         $("btnWelcomeCheckLogin").hidden = false;
       }
     }
@@ -167,8 +181,8 @@ export function initializeConsole() {
   async function openDouyinLogin({ fromWelcome = false } = {}) {
     if (fromWelcome && serverState?.room?.account?.logged_in) { enterWorkspace(); return; }
     if (loginRequestPending) return;
+    const operation = ++authOperation;
     if (fromWelcome) {
-      welcomeIntent = "login";
       welcomePhase = "opening";
       $("welcomeAuthStatus").hidden = false;
       $("welcomeAuthStatus").textContent = "正在打开抖音登录…";
@@ -177,14 +191,15 @@ export function initializeConsole() {
     loginRequestPending = true;
     if (serverState) renderRuntimeState(serverState);
     try {
-      const res = await apiPost("/api/douyin/login");
+      const res = await apiPost("/api/douyin/login", {}, null, AbortSignal.timeout(45000));
+      if (operation !== authOperation) return;
       if (fromWelcome) welcomePhase = "waiting";
       renderRuntimeState(res.state);
-      if (!res.room?.account?.logged_in || res.room?.status === 'login_required') {
-        openRoomView("login");
-      }
+      if (res.room.login_mode === 'embedded' && (!res.room.account.logged_in || ["login_required", "verification"].includes(res.room.status)))
+        window.dispatchEvent(new CustomEvent("assistant-room-view", { detail: "login" }));
       if (!fromWelcome) showToast(res.room.account.message, res.room.account.logged_in ? "success" : "info", 6500);
     } catch (error) {
+      if (operation !== authOperation) return;
       if (fromWelcome) {
         welcomePhase = "error";
         $("welcomeAuthStatus").hidden = false;
@@ -192,7 +207,34 @@ export function initializeConsole() {
         $("welcomeAuthStatus").dataset.state = "error";
       } else showToast(error.message, "error");
     } finally {
-      loginRequestPending = false;
+      if (operation === authOperation) {
+        loginRequestPending = false;
+        if (serverState) renderRuntimeState(serverState);
+      }
+    }
+  }
+
+  async function logoutDouyin() {
+    if (logoutRequestPending) return;
+    ++authOperation;
+    loginRequestPending = false;
+    logoutRequestPending = true;
+    welcomePhase = "idle";
+    stopSampleAudio();
+    if (serverState) renderRuntimeState(serverState);
+    try {
+      const res = await apiPost("/api/douyin/logout");
+      renderRuntimeState(res.state);
+      $("inpRoomUrl").value = "";
+      setLiveFullscreen(false);
+      showWelcome();
+      $("welcomeAuthStatus").hidden = false;
+      $("welcomeAuthStatus").textContent = "已退出登录，抖音会话已清除。";
+      $("welcomeAuthStatus").removeAttribute("data-state");
+      showToast("已退出抖音登录", "success");
+    } catch (error) { showToast(`退出登录未完成：${error.message}`, "error"); }
+    finally {
+      logoutRequestPending = false;
       if (serverState) renderRuntimeState(serverState);
     }
   }
@@ -234,7 +276,7 @@ export function initializeConsole() {
     return data;
   }
 
-  async function apiPost(path, body = {}, buttonEl = null) {
+  async function apiPost(path, body = {}, buttonEl = null, signal = undefined) {
     let prevText = "";
     if (buttonEl) {
       prevText = buttonEl.textContent;
@@ -248,6 +290,7 @@ export function initializeConsole() {
           "X-Assistant-Token": TOKEN,
         },
         body: JSON.stringify(body),
+        signal,
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
@@ -297,6 +340,7 @@ export function initializeConsole() {
   }
 
   function switchTab(tabId, scrollTarget) {
+    if (tabId === "product" && blockLiveVoiceSettings()) return;
     if (tabId !== "overview" && liveFullscreen) setLiveFullscreen(false);
     qsa(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tabId);
@@ -305,6 +349,19 @@ export function initializeConsole() {
       panel.classList.toggle("active", panel.id === `tab-${tabId}`);
     });
     if (scrollTarget) $(scrollTarget)?.scrollIntoView({ block: "start" });
+  }
+
+  function blockLiveVoiceSettings() {
+    if (!serverState?.runtime?.running && !serverState?.runtime?.starting) return false;
+    showToast("现在已经开播了，请先停止直播后再设置音色。", "info");
+    return true;
+  }
+
+  function closeLiveVoiceSettings() {
+    if ($("liveVoicePanel")) $("liveVoicePanel").hidden = true;
+    $("liveScriptPanel")?.classList.remove("is-voice-settings-open");
+    $("btnToggleLiveVoice")?.setAttribute("aria-expanded", "false");
+    $("btnToggleLiveVoice")?.classList.remove("active");
   }
 
   function switchWorkspaceStage(stage) {
@@ -333,7 +390,14 @@ export function initializeConsole() {
     $("workspacePage").dataset.dirty = String(dirty);
   }
 
+  function syncScriptResultVisibility() {
+    const visible = scriptResultReady && selectedKnowledgeDocIds.size === 1;
+    $("scriptGenerationResult").hidden = !visible;
+    $("segmentCountBadge").hidden = !visible;
+  }
+
   function updateSegmentPreview() {
+    syncScriptResultVisibility();
     const text = $("inpProdPoints").value || "";
     $("inpLiveScript").value = text;
     const segments = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -413,10 +477,12 @@ export function initializeConsole() {
     if (!broadcastIntervalDirty) $("inpBroadcastInterval").value = s.speech_seconds ?? 5;
 
     $("inpProdPoints").value = p.points || "";
+    scriptResultReady = selectedKnowledgeDocIds.size === 1 && Boolean(p.points?.trim());
     updateSegmentPreview();
 
     syncVoiceField("refAudioPathId", s.reference_audio || "");
     syncVoiceField("speedId", s.clone_speed ?? 1.0);
+    voiceDraftDirty = false;
     selectedVoiceId = s.clone_voice_id || "";
     syncVoiceTableSelection(selectedVoiceId);
 
@@ -441,6 +507,9 @@ export function initializeConsole() {
   const VOICE_TARGETS = [
     {
       selectId: "selWorkspaceVoice",
+      cloneSelectId: "selCloneVoice",
+      samplePlayId: "btnVoiceOriginal",
+      clonePlayId: "btnCloneVoicePlay",
       speedId: "inpCloneSpeed",
       summaryId: "selectedVoiceSummary",
       categoryPillsId: "presetVoiceCategoryPills",
@@ -460,11 +529,16 @@ export function initializeConsole() {
       useSelectedBtnId: "btnUseCloneVoice",
       tryUploadedBtnId: "btnTryUploadedVoice",
       useUploadedBtnId: "btnUseUploadedVoice",
-      profilesBodyId: "voiceProfilesBody",
+      uploadPanelId: "cloneVoiceUploadPanel",
+      uploadStatusId: "cloneUploadStatus",
+      uploadToggleId: "btnToggleCloneUpload",
       cloneCountId: "cloneVoiceCountBadge",
     },
     {
       selectId: "liveSelWorkspaceVoice",
+      cloneSelectId: "liveSelCloneVoice",
+      samplePlayId: "liveBtnVoiceOriginal",
+      clonePlayId: "liveBtnCloneVoicePlay",
       speedId: "liveInpCloneSpeed",
       summaryId: "liveSelectedVoiceSummary",
       categoryPillsId: "livePresetVoiceCategoryPills",
@@ -484,7 +558,9 @@ export function initializeConsole() {
       useSelectedBtnId: "liveBtnUseCloneVoice",
       tryUploadedBtnId: "liveBtnTryUploadedVoice",
       useUploadedBtnId: "liveBtnUseUploadedVoice",
-      profilesBodyId: "liveVoiceProfilesBody",
+      uploadPanelId: "liveCloneVoiceUploadPanel",
+      uploadStatusId: "liveCloneUploadStatus",
+      uploadToggleId: "liveBtnToggleCloneUpload",
       cloneCountId: "liveCloneVoiceCountBadge",
     },
   ];
@@ -497,6 +573,7 @@ export function initializeConsole() {
   }
 
   function syncKnowledgeDocSelection(hasDocs) {
+    syncScriptResultVisibility();
     for (const target of KNOWLEDGE_DOC_TARGETS) {
       const container = $(target.listId);
       const clearBtn = $(target.clearId);
@@ -518,6 +595,7 @@ export function initializeConsole() {
     knowledgeSelectionKey = key;
     knowledgeSelectionRevision++;
     // The old draft belongs to the previous product, including manually edited copies.
+    scriptResultReady = false;
     $("inpProdPoints").value = "";
     updateSegmentPreview();
     setDirty(true);
@@ -612,18 +690,22 @@ export function initializeConsole() {
     const c = state.counts || {};
 
     // Runtime actions
-    const busy = !!(rt.running || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending);
+    const busy = !!(logoutRequestPending || rt.logging_out || rt.running || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending || voiceSelectionPending);
+    if (rt.running || rt.starting) {
+      closeLiveVoiceSettings();
+      if ($("tab-product")?.classList.contains("active")) switchTab("overview");
+    }
     if (rt.running && !wasRunning) switchWorkspaceStage("live");
     else if (!rt.running && !rt.starting && wasRunning) switchWorkspaceStage("prepare");
     wasRunning = !!rt.running;
     $("workspaceRunBadge").textContent = rt.running ? "助理运行中" : rt.starting ? "正在准备…" : "助理未运行";
     $("workspaceRunBadge").className = `badge ${rt.running ? "badge-success" : "badge-neutral"}`;
-    $("btnApplyLiveScript").disabled = !!(liveScriptPending || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending);
+    $("btnApplyLiveScript").disabled = !!(liveScriptPending || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending || voiceSelectionPending);
     if (!liveScriptPending) {
       const scriptDirty = $("inpLiveScript").value.trim() !== (state.product.points || "").trim();
       $("liveScriptStatus").textContent = scriptDirty ? "话术有未应用的修改，点击应用后保存。" : !state.product.points?.trim() ? "请根据当前知识库生成并应用话术，再开启播报。" : rt.broadcast_script_pending ? "话术已保存，等待下一轮播报时使用。" : rt.running ? "话术已保存，当前运行使用已应用的话术。" : "话术已保存，下次开始运行时使用。";
     }
-    const scriptGenBusy = !!(rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending);
+    const scriptGenBusy = !!(rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending || voiceSelectionPending);
     $("btnStart").disabled = busy;
     $("btnOpenRoom").disabled = busy;
     $("btnSaveProduct").disabled = busy;
@@ -674,18 +756,28 @@ export function initializeConsole() {
     for (const target of VOICE_TARGETS) {
       const sampleEl = $(target.sampleInfoId);
       if (sampleEl) sampleEl.textContent = sampleInfo;
-      for (const key of ["createBtnId", "syncBtnId", "refreshBtnId", "trySelectedBtnId", "useSelectedBtnId", "tryUploadedBtnId", "useUploadedBtnId", "fileInputId"]) {
+      if ($(target.uploadStatusId)) $(target.uploadStatusId).textContent = state.voice?.clone_state || "";
+      for (const key of ["createBtnId", "syncBtnId", "refreshBtnId", "trySelectedBtnId", "useSelectedBtnId", "tryUploadedBtnId", "useUploadedBtnId", "fileInputId", "uploadToggleId", "cloneNameId"]) {
         const el = $(target[key]);
         if (el) el.disabled = busy;
       }
     }
     if ($("liveVoiceRunningHint")) $("liveVoiceRunningHint").hidden = !(rt.running || rt.starting);
     $("btnTrySpeech").disabled = busy;
-    const effectiveSelectedVoice = dirty ? (selectedVoiceId ?? s.clone_voice_id ?? "") : (s.clone_voice_id || "");
+    const effectiveSelectedVoice = (dirty || voiceDraftDirty || voiceSelectionPending) ? (selectedVoiceId ?? s.clone_voice_id ?? "") : (s.clone_voice_id || "");
     renderWorkspaceVoiceOptions(effectiveSelectedVoice, s);
     renderPresetVoices(effectiveSelectedVoice, s);
-    renderVoiceProfiles(s.voice_profiles || [], effectiveSelectedVoice);
+    renderVoiceProfileCounts(s.voice_profiles || []);
 
+    if (!rt.jobs) clonePreviewVoiceId = "";
+    for (const target of VOICE_TARGETS) {
+      for (const key of ["selectId", "cloneSelectId"]) if ($(target[key])) $(target[key]).disabled = busy;
+      if ($(target.speedId)) $(target.speedId).disabled = !!(rt.running || rt.starting || voiceSelectionPending);
+      if ($(target.samplePlayId)) $(target.samplePlayId).disabled = !exampleVoiceId;
+      const play = $(target.clonePlayId);
+      if (play) play.disabled = !cloneVoiceId || (busy && !clonePreviewVoiceId);
+    }
+    updateVoicePlaybackIcons();
     // Logs
     renderLogs(state.logs || []);
   }
@@ -729,7 +821,7 @@ export function initializeConsole() {
       sampleAudio = null;
     }
     sampleAudioVoiceId = "";
-    qsa(".btn-preset-sample").forEach((btn) => { btn.textContent = "原声示例"; });
+    updateVoicePlaybackIcons();
   }
 
   function toggleSampleAudio(voice, btnEl) {
@@ -742,13 +834,13 @@ export function initializeConsole() {
     const audio = new Audio(voice.sample_url);
     sampleAudio = audio;
     sampleAudioVoiceId = voice.voice_id;
-    btnEl.textContent = "停止播放";
+    updateVoicePlaybackIcons();
     audio.addEventListener("ended", () => {
       if (sampleAudioVoiceId === voice.voice_id) stopSampleAudio();
     });
     audio.addEventListener("error", () => {
       if (sampleAudioVoiceId === voice.voice_id) stopSampleAudio();
-      showToast(`无法播放「${voice.name}」官方示例音频，请检查网络后使用“试听选中音色”。`, "error");
+      showToast(`无法播放「${voice.name}」官方示例音频，请检查网络后重试。`, "error");
     });
     audio.play().catch((err) => {
       if (sampleAudioVoiceId === voice.voice_id) stopSampleAudio();
@@ -778,41 +870,99 @@ export function initializeConsole() {
     }
   }
 
+  function updateVoicePlaybackIcons() {
+    for (const target of VOICE_TARGETS) {
+      for (const [key, playing, label] of [["samplePlayId", !!sampleAudioVoiceId, "示例音色"], ["clonePlayId", !!clonePreviewVoiceId, "克隆音色"]]) {
+        const button = $(target[key]);
+        if (!button) continue;
+        button.setAttribute("aria-pressed", String(playing));
+        button.setAttribute("aria-label", `${playing ? "停止播放" : "播放"}${label}`);
+        button.title = `${playing ? "停止播放" : "播放"}${label}`;
+      }
+    }
+  }
+
   function syncVoiceTableSelection(selectedId) {
     const voice = findPresetVoice(selectedId) || serverState?.settings?.voice_profiles?.find(v => v.voice_id === selectedId);
-    const summaryText = voice ? `当前选择：${voice.name}` : "请先选择一个官方音色或克隆音色";
+    if (findPresetVoice(selectedId)) exampleVoiceId = selectedId;
+    else if (voice) cloneVoiceId = selectedId;
     for (const target of VOICE_TARGETS) {
-      const select = $(target.selectId);
-      if (select) select.value = selectedId || "";
-      qsa(`input[name="${target.radioName}"]`).forEach((radio) => {
-        const checked = radio.value === selectedId;
-        radio.checked = checked;
-        radio.closest("tr")?.classList.toggle("selected-row", checked);
+      if ($(target.selectId)) $(target.selectId).value = exampleVoiceId;
+      if ($(target.cloneSelectId)) $(target.cloneSelectId).value = cloneVoiceId;
+      for (const key of ["selectId", "cloneSelectId"]) {
+        const select = $(target[key]);
+        select?.closest(".voice-choice")?.classList.toggle("is-active", !!selectedId && select.value === selectedId);
+      }
+      qsa(`input[name="${target.radioName}"]`).forEach(radio => {
+        radio.checked = radio.value === selectedId;
+        radio.closest("tr")?.classList.toggle("selected-row", radio.checked);
       });
-      const summary = $(target.summaryId);
-      if (summary) summary.textContent = summaryText;
+      const speed = Number($("inpCloneSpeed").value);
+      const saved = serverState?.settings || {};
+      const pending = selectedId !== saved.clone_voice_id || speed !== saved.clone_speed;
+      if ($(target.summaryId)) $(target.summaryId).textContent = voice ? `${pending ? "待应用" : "当前播报"}：${voice.name} · ${speed} 倍速${pending ? "，点击“应用音色与倍速”生效。" : ""}` : "选择示例或克隆音色并调整倍速，点击“应用音色与倍速”生效。";
     }
   }
 
   function renderWorkspaceVoiceOptions(selectedId, settings) {
     const profiles = settings.voice_profiles || [];
-    const key = JSON.stringify([presetVoices.map(v => [v.voice_id, v.name]), profiles.map(v => [v.voice_id, v.name, v.status])]);
-    const optionsChanged = key !== lastWorkspaceVoiceOptionsKey;
-    if (optionsChanged) lastWorkspaceVoiceOptionsKey = key;
-    for (const target of VOICE_TARGETS) {
-      const select = $(target.selectId);
-      if (!select) continue;
-      if (optionsChanged) {
-        select.replaceChildren(new Option("请选择音色", ""));
-        for (const [label, voices] of [["官方音色", presetVoices], ["我的克隆音色", profiles]]) {
-          if (!voices.length) continue;
-          const group = document.createElement("optgroup");
-          group.label = label;
-          for (const voice of voices) group.appendChild(new Option(`${voice.name || voice.voice_id}${voice.trait ? " · " + voice.trait : ""}${voice.status && voice.status !== "OK" ? "（未就绪）" : ""}`, voice.voice_id));
-          select.appendChild(group);
+    const examples = presetVoices.filter((voice, index, voices) => voice.sample_url && voices.findIndex(item => item.name === voice.name) === index).slice(0, 10);
+    const key = JSON.stringify([examples, profiles]);
+    if (key !== lastWorkspaceVoiceOptionsKey) {
+      lastWorkspaceVoiceOptionsKey = key;
+      for (const target of VOICE_TARGETS) {
+        for (const [selectId, voices, placeholder] of [[target.selectId, examples, "请选择示例音色"], [target.cloneSelectId, profiles, profiles.length ? "请选择克隆音色" : "暂无克隆音色"]]) {
+          const select = $(selectId);
+          if (!select) continue;
+          select.replaceChildren(new Option(placeholder, ""));
+          for (const voice of voices) {
+            const option = new Option(`${voice.name || voice.voice_id}${voice.trait ? " · " + voice.trait : ""}${voice.status && voice.status !== "OK" ? `（${({ DEPLOYING: "审核 / 处理中", UNDEPLOYED: "未通过审核" })[voice.status] || "待查询"}）` : ""}`, voice.voice_id);
+            option.disabled = !!voice.status && voice.status !== "OK";
+            select.appendChild(option);
+          }
         }
       }
-      select.value = selectedId || "";
+    }
+    if (!profiles.some(voice => voice.voice_id === cloneVoiceId)) cloneVoiceId = "";
+    // Keep a previously saved catalog voice accessible without discarding it.
+    const saved = findPresetVoice(selectedId);
+    if (saved) for (const target of VOICE_TARGETS) {
+      const select = $(target.selectId);
+      if (select && !Array.from(select.options).some(option => option.value === selectedId)) select.appendChild(new Option(`已保存音色：${saved.name}`, selectedId));
+    }
+    syncVoiceTableSelection(selectedId);
+  }
+
+  function selectBroadcastVoice(voiceId) {
+    if (!voiceId || voiceSelectionPending) return;
+    selectedVoiceId = voiceId;
+    voiceDraftDirty = true;
+    stopSampleAudio();
+    syncVoiceTableSelection(voiceId);
+    if (serverState) renderRuntimeState(serverState);
+  }
+
+  async function applyBroadcastVoice() {
+    const voiceId = selectedVoiceId ?? serverState?.settings?.clone_voice_id;
+    if (voiceSelectionPending) return;
+    if (!voiceId) { showToast("请先选择一个示例音色或克隆音色。", "info"); return; }
+    voiceSelectionPending = true;
+    if (serverState) renderRuntimeState(serverState);
+    try {
+      assertPresetServiceReady();
+      const res = await apiPost("/api/voice/select", { settings: { clone_voice_id: voiceId, clone_speed: Number($("inpCloneSpeed").value) } });
+      voiceDraftDirty = false;
+      const current = collectPayload(), saved = res.state;
+      const matches = Object.entries(current.product).every(([key, value]) => value === saved.product[key])
+        && Object.entries(current.settings).every(([key, value]) => String(value) === String(saved.settings[key]));
+      if (matches) setDirty(false);
+      renderRuntimeState(res.state);
+      showToast("已应用选中的音色与倍速。", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      voiceSelectionPending = false;
+      if (serverState) renderRuntimeState(serverState);
     }
   }
 
@@ -943,54 +1093,10 @@ export function initializeConsole() {
     }
   }
 
-  function renderVoiceProfiles(profiles, selectedId) {
-    const statusMap = {
-      OK: ["就绪可用", "badge-success"],
-      DEPLOYING: ["审核 / 处理中", "badge-warning"],
-      UNDEPLOYED: ["未通过审核", "badge-danger"],
-    };
+  function renderVoiceProfileCounts(profiles) {
     for (const target of VOICE_TARGETS) {
-      const tbody = $(target.profilesBodyId);
       const countBadge = $(target.cloneCountId);
       if (countBadge) countBadge.textContent = `${profiles.length} 个`;
-      if (!tbody) continue;
-      tbody.innerHTML = "";
-      if (!profiles.length) {
-        tbody.innerHTML = '<tr><td colspan="3" class="empty-cell">暂无克隆音色，上传录音创建后会显示在这里。</td></tr>';
-        continue;
-      }
-      for (const p of profiles) {
-        const tr = document.createElement("tr");
-        if (p.voice_id === selectedId) tr.classList.add("selected-row");
-        const [statusLabel, statusCls] = statusMap[p.status] || ["待查询", "badge-neutral"];
-
-        const tdRadio = document.createElement("td");
-        const radio = document.createElement("input");
-        radio.type = "radio";
-        radio.name = target.radioName;
-        radio.value = p.voice_id;
-        radio.setAttribute("aria-label", `选择克隆音色：${p.name || "未命名音色"}`);
-        radio.checked = p.voice_id === selectedId;
-        radio.addEventListener("change", () => {
-          selectedVoiceId = p.voice_id;
-          setDirty(true);
-          syncVoiceTableSelection(p.voice_id);
-        });
-        tdRadio.appendChild(radio);
-
-        const tdName = document.createElement("td");
-        tdName.textContent = p.name || "未命名音色";
-        tdName.style.fontWeight = "600";
-
-        const tdStatus = document.createElement("td");
-        const badge = document.createElement("span");
-        badge.className = `badge ${statusCls}`;
-        badge.textContent = statusLabel;
-        tdStatus.appendChild(badge);
-
-        tr.append(tdRadio, tdName, tdStatus);
-        tbody.appendChild(tr);
-      }
     }
   }
 
@@ -1064,13 +1170,17 @@ export function initializeConsole() {
   // ------------------------------------------------------------------
   function connectSSE() {
     if (sse) sse.close();
-    sse = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+    sse = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}&audio_client=${encodeURIComponent(browserAudioClientId)}`);
+    sse.addEventListener("audio", (evt) => {
+      window.dispatchEvent(new CustomEvent("assistant-audio-command", { detail: JSON.parse(evt.data) }));
+    });
+    sse.addEventListener("error", () => window.dispatchEvent(new Event("assistant-audio-disconnected")));
     sse.addEventListener("state", (evt) => {
       try {
         const state = JSON.parse(evt.data);
         const firstLoad = serverState === null;
         if (renderRuntimeState(state) === false) return;
-        if (firstLoad || !dirty) {
+        if (firstLoad || (!dirty && !voiceDraftDirty && !voiceSelectionPending)) {
           hydrateForm(state);
         }
       } catch (_) {}
@@ -1109,7 +1219,7 @@ export function initializeConsole() {
     }
     if (docIds.length !== 1) throw new Error("请重新选择一份当前商品文档，避免混入其他商品。");
     const sourceName = serverState?.knowledge?.documents?.find(doc => doc.id === docIds[0])?.filename || "当前商品文档";
-    const payload = collectPayload({ knowledge_doc_ids: docIds });
+    const payload = collectPayload({ knowledge_doc_ids: docIds, script_count: Number($("inpScriptCount")?.value || 3) });
     validatePersona(payload.settings);
     const modelReady = serverState ? !!(serverState.ai_connected ?? (serverState.settings?.base_url && serverState.settings?.model)) : false;
     if (!modelReady) {
@@ -1135,11 +1245,12 @@ export function initializeConsole() {
       if (JSON.stringify(res.knowledge_doc_ids) !== JSON.stringify(docIds)) throw new Error("生成来源与当前文档不一致，请重启助理后重新生成。");
       if ($("inpProdPoints").value !== draftSnapshot) throw new Error("播报稿已修改，本次结果未覆盖当前内容。请重新生成。");
       $("inpProdPoints").value = res.script;
+      scriptResultReady = true;
       updateSegmentPreview();
       setDirty(true);
       setScriptGenerationStatus(
-        `已根据所选文档「${sourceName}」生成 ${res.segments.length} 段话术，已填入下方播报稿。可编辑、试听，保存后用于直播播报。`,
-        { liveMessage: `已根据所选文档「${sourceName}」生成 ${res.segments.length} 段话术，已填入下方话术框，点击“应用话术”后保存。` }
+        `已根据所选文档「${sourceName}」生成 ${res.script_count || 1} 组、${res.segments.length} 段话术，已填入下方播报稿。可编辑、试听，保存后用于直播播报。`,
+        { liveMessage: `已根据所选文档「${sourceName}」生成 ${res.script_count || 1} 组、${res.segments.length} 段话术，已填入下方话术框，点击“应用话术”后保存。` }
       );
       showToast("话术已生成并填入播报稿。", "success");
     } catch (error) {
@@ -1224,11 +1335,16 @@ export function initializeConsole() {
         openDouyinLogin({ fromWelcome: true });
       } else if (target.closest("#btnWelcomeCheckLogin")) {
         checkDouyinAccount();
+      } else if (target.closest("#btnWelcomeLogout")) {
+        logoutDouyin();
       } else if (target.closest("[data-open-admin]")) {
         openAdminPortal();
       }
     });
     window.addEventListener("assistant-check-account", checkDouyinAccount);
+    $("btnDouyinLogout")?.addEventListener("click", logoutDouyin);
+    $("btnMobileDouyinLogout")?.addEventListener("click", logoutDouyin);
+    window.addEventListener("welcome-hero-version-change", () => { if (serverState) renderRuntimeState(serverState); });
     const avatarImg = $("sidebarAccountAvatarImg");
     const avatarFallback = $("sidebarAccountAvatarFallback");
     if (avatarImg && avatarFallback) {
@@ -1245,6 +1361,7 @@ export function initializeConsole() {
       btn.addEventListener("click", () => switchTab(btn.dataset.jump, btn.dataset.scroll));
     });
     $("btnToggleLiveVoice")?.addEventListener("click", () => {
+      if (blockLiveVoiceSettings()) return;
       const panel = $("liveVoicePanel");
       const btn = $("btnToggleLiveVoice");
       if (!panel || !btn) return;
@@ -1302,7 +1419,7 @@ export function initializeConsole() {
 
     // Track dirty edits across workspace inputs
     qsa("#workspacePage input, #workspacePage textarea, #workspacePage select").forEach((el) => {
-      if (["inpLogSearch", "chkAutoScroll", "inpAudioFileUpload", "liveInpAudioFileUpload", "inpPresetVoiceSearch", "liveInpPresetVoiceSearch", "chkCommentReplies", "chkBroadcastPlayback", "inpBroadcastInterval"].includes(el.id) || ["script_knowledge_doc", "live_script_knowledge_doc"].includes(el.name)) {
+      if (["selWorkspaceVoice", "liveSelWorkspaceVoice", "selCloneVoice", "liveSelCloneVoice", "inpLogSearch", "chkAutoScroll", "inpAudioFileUpload", "liveInpAudioFileUpload", "inpPresetVoiceSearch", "liveInpPresetVoiceSearch", "chkCommentReplies", "chkBroadcastPlayback", "inpBroadcastInterval"].includes(el.id) || ["script_knowledge_doc", "live_script_knowledge_doc"].includes(el.name)) {
         return;
       }
       const ev = el.type === "checkbox" || el.type === "radio" || el.tagName === "SELECT" ? "change" : "input";
@@ -1466,6 +1583,12 @@ export function initializeConsole() {
     $("btnTrySpeech").addEventListener("click", () => tryProductSpeech($("btnTrySpeech")));
     // Voice Clone & Audio Picker
     for (const target of VOICE_TARGETS) {
+      $(target.uploadToggleId)?.addEventListener("click", () => {
+        const panel = $(target.uploadPanelId);
+        if (!panel) return;
+        panel.hidden = !panel.hidden;
+        $(target.uploadToggleId).setAttribute("aria-expanded", String(!panel.hidden));
+      });
       const fileInput = $(target.fileInputId);
       fileInput?.addEventListener("change", (e) => {
         const file = e.target.files?.[0];
@@ -1544,14 +1667,32 @@ export function initializeConsole() {
 
       const speedInput = $(target.speedId);
       speedInput?.addEventListener("input", () => {
+        voiceDraftDirty = true;
         syncVoiceField("speedId", speedInput.value, speedInput);
+        syncVoiceTableSelection(selectedVoiceId ?? serverState?.settings?.clone_voice_id);
       });
 
-      const selectEl = $(target.selectId);
-      selectEl?.addEventListener("change", () => {
-        selectedVoiceId = selectEl.value;
-        setDirty(true);
-        syncVoiceTableSelection(selectedVoiceId);
+      $(target.useSelectedBtnId)?.addEventListener("click", applyBroadcastVoice);
+      for (const key of ["selectId", "cloneSelectId"]) {
+        const select = $(target[key]);
+        select?.addEventListener("change", () => selectBroadcastVoice(select.value));
+      }
+      $(target.samplePlayId)?.addEventListener("click", async () => {
+        try {
+          if (clonePreviewVoiceId) await apiPost("/api/stop");
+          toggleSampleAudio(findPresetVoice(exampleVoiceId), $(target.samplePlayId));
+        } catch (error) { showToast(error.message, "error"); }
+      });
+      $(target.clonePlayId)?.addEventListener("click", async () => {
+        try {
+          if (clonePreviewVoiceId) { const res = await apiPost("/api/stop"); clonePreviewVoiceId = ""; renderRuntimeState(res.state); return; }
+          if (!cloneVoiceId) throw new Error("请先选择一个已就绪的克隆音色。");
+          stopSampleAudio();
+          clonePreviewVoiceId = cloneVoiceId;
+          updateVoicePlaybackIcons();
+          const res = await apiPost("/api/voice/try", { sync_profile_binding: true, settings: { clone_voice_id: cloneVoiceId, clone_speed: Number($("inpCloneSpeed").value) } });
+          renderRuntimeState(res.state);
+        } catch (error) { clonePreviewVoiceId = ""; updateVoicePlaybackIcons(); showToast(error.message, "error"); }
       });
     }
 
@@ -1610,7 +1751,7 @@ export function initializeConsole() {
     showToast,
     onStateUpdate: (state) => {
       renderRuntimeState(state);
-      if (!dirty) hydrateForm(state);
+      if (!dirty && !voiceDraftDirty && !voiceSelectionPending) hydrateForm(state);
     },
     onExitAdmin: ({ toWorkspace = true } = {}) => exitAdminPortal({ toWorkspace }),
   });

@@ -244,7 +244,7 @@ export function WelcomeHero() {
         window.addEventListener("pointermove", handlePointerMove, { passive: true })
         window.addEventListener("resize", handleResize)
 
-        const isActive = () => !disposed && !pageEl.hidden && !document.hidden
+        const isActive = () => !disposed && !pageEl.hidden && !document.hidden && !pageEl.querySelector('#embeddedDouyinLogin:not([hidden])')
         let prevElapsed = 0
         let lastLowPowerFrame = -1
 
@@ -307,7 +307,7 @@ export function WelcomeHero() {
         }
 
         const observer = new MutationObserver(syncPlayback)
-        observer.observe(pageEl, { attributes: true, attributeFilter: ["hidden"] })
+        observer.observe(pageEl, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true })
         document.addEventListener("visibilitychange", syncPlayback)
 
         setWebglReady(true)
@@ -373,7 +373,7 @@ export function WelcomeHero() {
         window.addEventListener("pointermove", handlePointerMove, { passive: true })
         window.addEventListener("resize", handleResize)
 
-        const isActive = () => !disposed && !pageEl.hidden && !document.hidden
+        const isActive = () => !disposed && !pageEl.hidden && !document.hidden && !pageEl.querySelector('#embeddedDouyinLogin:not([hidden])')
         let prevElapsed = 0
         let lastLowPowerFrame = -1
 
@@ -418,7 +418,7 @@ export function WelcomeHero() {
         }
 
         const observer = new MutationObserver(syncPlayback)
-        observer.observe(pageEl, { attributes: true, attributeFilter: ["hidden"] })
+        observer.observe(pageEl, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true })
         document.addEventListener("visibilitychange", syncPlayback)
 
         setWebglReady(true)
@@ -494,6 +494,8 @@ export function WelcomeHero() {
                 <path d="M5 12h14m-6-6 6 6-6 6" />
               </svg>
             </button>
+            <div id="welcomeLoginMount" />
+            <button className="welcome-check" id="btnWelcomeLogout" type="button" hidden>退出登录</button>
             <p className="welcome-status" id="welcomeAuthStatus" role="status" aria-live="polite" hidden />
             <button className="welcome-check" id="btnWelcomeCheckLogin" type="button" hidden>
               已完成登录，检测账号
@@ -570,6 +572,8 @@ export function WelcomeHero() {
                   <path d="M5 12h14m-6-6 6 6-6 6" />
                 </svg>
               </button>
+              <div id="welcomeLoginMount" />
+              <button className="welcome-check" id="btnWelcomeLogout" type="button" hidden>退出登录</button>
               <p className="welcome-status" id="welcomeAuthStatus" role="status" aria-live="polite" hidden />
               <button className="welcome-check" id="btnWelcomeCheckLogin" type="button" hidden>
                 已完成登录，检测账号

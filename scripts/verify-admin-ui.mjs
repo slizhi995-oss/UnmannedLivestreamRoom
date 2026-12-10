@@ -24,7 +24,7 @@ const modelServer = createServer(async (req, res) => {
 await new Promise(resolve => modelServer.listen(0, '127.0.0.1', resolve))
 const mockBase = `http://127.0.0.1:${modelServer.address().port}/v1`
 
-const controller = await new AssistantController({ protect: async (text, decrypt) => !text ? '' : decrypt ? Buffer.from(text, 'base64').toString('utf8') : Buffer.from(text).toString('base64') }, new FakeRoom()).initialize({ hotkey: false })
+const controller = await new AssistantController(undefined, new FakeRoom()).initialize({ hotkey: false })
 const app = await createAssistantServer({ controller, port: 0 })
 const browser = await chromium.launch({ headless: true })
 const output = 'artifacts/admin-portal'
@@ -105,7 +105,8 @@ try {
   await page.locator('.nav-item[data-tab="product"]').click()
   assert.equal(await page.locator('#tab-product #selWorkspaceVoice').isVisible(), true)
   await page.locator('input[name="script_knowledge_doc"]').first().check()
-  await page.locator('#inpProdPoints').fill('')
+  assert.equal(await page.locator('#inpProdPoints').inputValue(), '')
+  await page.locator('#inpScriptCount').selectOption('1')
   await page.locator('#btnGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('inpProdPoints').value.includes('四层加厚'))
   assert.equal(seenModels.filter(m => m === 'qwen-plus').length, 2)

@@ -133,7 +133,7 @@ export function AdminPortal() {
               </div>
 
               <div className="form-group">
-                <Label htmlFor="adminInpApiKey">API Key（使用 Windows 账户 DPAPI 加密保存）</Label>
+                <Label htmlFor="adminInpApiKey">API Key（在服务端本机加密保存）</Label>
                 <div className="input-with-action">
                   <Input
                     type="password"
@@ -221,7 +221,7 @@ export function AdminPortal() {
               </div>
             </div>
             <div className="form-group">
-              <Label htmlFor="adminInpVoiceApiKey">百炼语音 API Key（使用 Windows 账户 DPAPI 加密保存）</Label>
+              <Label htmlFor="adminInpVoiceApiKey">百炼语音 API Key（在服务端本机加密保存）</Label>
               <div className="input-with-action">
                 <Input
                   type="password"

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { textMatches, replyOccurrences } from './core.js'
+import { protectLocalCredential } from './local-credentials.js'
 
 export class DraftNotVerified extends Error {}
 export class CaptureObscured extends Error {}
@@ -27,8 +28,15 @@ export class PlaybackControl {
 
 export class WindowsBridge {
   async call(mode, payload = {}, signal, timeout = 30000, control = null) {
-    if (process.platform !== 'win32') throw new Error('读屏、语音和桌面定位需要 Windows 10/11。')
     signal?.throwIfAborted()
+    if (mode === 'play' && this.browserAudio) return this.browserAudio.play(payload.path, signal, control)
+    if (mode === 'speak' && this.browserAudio && process.platform !== 'win32') throw new Error('网页播报请先选择并应用 CosyVoice 音色；系统语音仍需要 Windows。')
+    if (process.platform !== 'win32') {
+      if (['protect', 'unprotect'].includes(mode)) return { ok: true, value: await protectLocalCredential(payload.text, mode === 'unprotect') }
+      if (mode === 'probe') return { ok: true, languages: [], voices: [] }
+      const feature = { speak: 'Windows 系统语音', play: '本机音频播放', open: '自动打开本机窗口', pick: '系统文件选择', ocr: '桌面 OCR', validate: '桌面窗口定位', 'capture-check': '桌面截图检查', fill: '桌面键盘输入', submit: '桌面键盘提交' }[mode] || '此桌面操作'
+      throw new Error(`当前系统尚未适配${feature}；模型配置、网页登录和网页评论读取可在 Linux 上使用。`)
+    }
     const sensitive = ['protect', 'unprotect'].includes(mode)
     let directory, synchronize, controlQueue = Promise.resolve(), playbackEnded = false, controlVersion = 0, ready
     const initialized = new Promise(resolve => { ready = resolve })

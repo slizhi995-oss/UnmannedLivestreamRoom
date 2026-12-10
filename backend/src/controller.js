@@ -14,6 +14,9 @@ import { dataDir, loadConfig, saveConfig } from './storage.js'
 import { KnowledgeBase } from './knowledge.js'
 import { answerQuestion } from './answer.js'
 import { validatePersona } from '../../shared/host-personas.mjs'
+import { CommentAnalysis } from './comment-analysis.js'
+import { analyzeComments } from './comment-analysis-model.js'
+import { DEFAULT_ANALYSIS_MODEL, DEEPSEEK_ANALYSIS_BASE } from '../../shared/comment-analysis.mjs'
 
 const hashPassword = (password, salt = randomBytes(16).toString('hex')) => ({
   salt,
@@ -52,7 +55,17 @@ export class AssistantController extends EventEmitter {
       const names = [this.settings.own_names, info.account?.nickname || ''].filter(Boolean).join('\n')
       const comments = info.comments.flatMap(c => parseComments([`${c.user}：${c.text}`], names))
       this.ocr = { status: info.message, text: info.comments.map(c => `${c.user}：${c.text}`).join('\n'), comments }
+      if (this.analysis && !this.closing) {
+        if (info.connected) this.analysis.resumed()
+        else if (['error', 'disconnected', 'login_required', 'verification', 'session_conflict'].includes(info.status)) this.analysis.markGap('直播间连接中断或登录不可用，中断期间的评论可能未采集到。')
+      }
       this.notify()
+    })
+    room.on('comments', batch => {
+      if (!this.analysis || this.closing) return
+      const names = [this.settings.own_names, this.room.account?.nickname || ''].filter(Boolean).join('\n')
+      const comments = batch.comments.filter(c => parseComments([`${c.user}：${c.text}`], names).length)
+      this.analysis.ingest({ ...batch, comments })
     })
     room.on('account-changed', () => { if (this.engine.running) { this.stop(); this.record('log', '检测到抖音账号切换，本轮运行已停止。核对账号后重新开始。') } })
   }
@@ -75,6 +88,8 @@ export class AssistantController extends EventEmitter {
     this.key = ''; this.voiceKey = ''; this.providerKeys = {}
     try { this.key = await this.bridge.protect(this.settings.api_key_protected, true) } catch { warning = '无法读取本机保存的模型密钥，请重新填写。' }
     try { this.voiceKey = await this.bridge.protect(this.settings.voice_api_key_protected, true) } catch { warning = '无法读取本机保存的语音密钥，请重新填写。' }
+    this.analysisKey = ''
+    try { this.analysisKey = await this.bridge.protect(this.settings.analysis_api_key_protected, true) } catch { warning = '无法读取评论分析密钥，请在 Admin 后台重新填写。' }
     for (const [id, cfg] of Object.entries(this.settings.ai_providers || {})) {
       if (!cfg?.api_key_protected) continue
       try { this.providerKeys[id] = await this.bridge.protect(cfg.api_key_protected, true) } catch {}
@@ -92,8 +107,12 @@ export class AssistantController extends EventEmitter {
       if (!this.providerKeys[activeProvider] && this.key) this.providerKeys[activeProvider] = this.key
     }
     this.voice.clone_state = this.cloneState()
+    this.analysis = await new CommentAnalysis(dataDir(), {
+      config: () => ({ enabled: this.settings.comment_analysis_enabled, key: this.analysisKey, model: this.settings.analysis_model }),
+      changed: () => { if (!this.closing) this.notify() },
+    }).initialize()
     if (hotkey) this.hotkey = this.bridge.watchHotkey(() => this.stop(), e => this.record('error', `F8 全局停止监听失败：${e.message}`))
-    this.record('log', '就绪。登录抖音并连接房间后自动读取评论；F8 可全局停止。')
+    this.record('log', '就绪。登录抖音并连接房间后自动读取评论；' + (process.platform === 'win32' ? 'F8 可全局停止。' : '可点击页面“停止”结束运行。'))
     if (warning) this.record('error', warning)
     return this
   }
@@ -111,6 +130,7 @@ export class AssistantController extends EventEmitter {
   state() {
     const settings = structuredClone(this.settings)
     delete settings.api_key_protected; delete settings.voice_api_key_protected; delete settings.capture_window; delete settings.ai_providers
+    delete settings.analysis_api_key_protected
     settings.own_names_input = settings.own_names.replaceAll('\n', ', ')
     const activeProvider = settings.ai_provider || inferProvider(settings.base_url)
     settings.ai_provider = activeProvider
@@ -119,7 +139,7 @@ export class AssistantController extends EventEmitter {
       ai_provider: activeProvider, ai_provider_label: providerLabel(activeProvider, settings.base_url),
       ai_connected: !!(settings.base_url && settings.model),
       has_api_key: !!this.key, api_key_hint: keyHint(this.key), has_voice_key: !!this.voiceKey, voice_key_hint: keyHint(this.voiceKey), models: MODELS,
-      runtime: { ...this.runtime, running: this.engine.running, starting: this.starting, jobs: this.jobs, selecting: this.selecting,
+      runtime: { ...this.runtime, running: this.engine.running, starting: this.starting, jobs: this.jobs, selecting: this.selecting, logging_out: !!this.loggingOut,
         broadcast_enabled: !!this.engine.broadcastEnabled, broadcast_paused: !!this.engine.broadcastControl?.paused,
         broadcast_manual_paused: !!this.engine.manualPaused, comment_priority: !!this.engine.commentPriority,
         broadcast_script_pending: !!(this.engine.running && this.engine.broadcastEnabled && this.engine.broadcastPoints !== this.engine.activeBroadcastPoints),
@@ -127,6 +147,7 @@ export class AssistantController extends EventEmitter {
         region_text: this.room.state().message,
         target_text: this.room.account?.logged_in ? `抖音账号：${this.room.account.nickname}` : '请先登录抖音账号', segment_count: broadcastSegments(this.product).length },
       counts: { ...this.counts }, logs: structuredClone(this.logs), ocr: structuredClone(this.ocr), room: this.room.state(), preview: { ...this.preview }, voice: { ...this.voice }, probe: structuredClone(this.probe),
+      comment_analysis: this.analysis?.state(),
     }
   }
   adminUsername() { return this.admin?.username || 'admin' }
@@ -162,6 +183,8 @@ export class AssistantController extends EventEmitter {
       has_api_key: !!this.key,
       api_key_hint: keyHint(this.key),
       providers,
+      comment_analysis: { base_url: DEEPSEEK_ANALYSIS_BASE, model: this.settings.analysis_model, enabled: !!this.settings.comment_analysis_enabled,
+        has_api_key: !!this.analysisKey, api_key_hint: keyHint(this.analysisKey) },
       voice: {
         voice_api_base: this.settings.voice_api_base || '',
         voice_model: this.settings.voice_model || MODELS[0],
@@ -193,7 +216,7 @@ export class AssistantController extends EventEmitter {
     }
     this.notify()
   }
-  assertIdle() { if (this.engine.running || this.jobs || this.selecting || this.starting) throw new Error('请先停止运行，或等待当前操作结束。') }
+  assertIdle() { if (this.loggingOut || this.engine.running || this.jobs || this.selecting || this.starting) throw new Error('请先停止运行，或等待当前操作结束。') }
   knowledgeIds(value) {
     if (!Array.isArray(value) || value.some(id => typeof id !== 'string' || !id)) throw new Error('知识库选择无效，请重新勾选文档。')
     const ids = [...new Set(value)]
@@ -274,12 +297,15 @@ export class AssistantController extends EventEmitter {
     return operation
   }
   stop() {
-    this.startController?.abort(); this.engine.stop(); this.jobController?.abort(); this.selectionController?.abort()
+    this.startController?.abort(); this.engine.stop(); this.jobController?.abort(); this.selectionController?.abort(); this.roomInputController?.abort()
     this.runtime.status_text = '已请求停止'; this.notify()
   }
   async close() {
+    this.closing = true
+    this.analysisTestController?.abort()
     this.stop(); this.hotkey?.kill()
-    await Promise.allSettled([this.engine.completion, this.jobPromise, this.selectionPromise, this.saveQueue].filter(Boolean))
+    await this.analysis?.close()
+    await Promise.allSettled([this.engine.completion, this.jobPromise, this.selectionPromise, this.roomInputPromise, this.saveQueue].filter(Boolean))
     await this.room.close()
   }
   client(settings, voiceKey) { return new CosyVoiceClient(settings.voice_api_base, settings.voice_model, voiceKey || process.env.DASHSCOPE_API_KEY || '') }
@@ -298,7 +324,27 @@ export class AssistantController extends EventEmitter {
     return { sample: info, detail }
   }
   async action(path, body = {}) {
+    if (this.loggingOut && !['/api/douyin/logout', '/api/stop'].includes(path)) throw new Error('正在退出登录，请稍候。')
     const stateResult = result => ({ ...result, state: this.state() })
+    if (path === '/api/comment-analysis/list') return this.analysis.list(body)
+    if (path === '/api/comment-analysis/toggle') {
+      if (typeof body.enabled !== 'boolean') throw new Error('评论分析开关无效。')
+      if (body.enabled && !this.analysisKey) throw new Error('请先在 Admin 后台填写 DeepSeek 评论分析 API Key。')
+      this.settings.comment_analysis_enabled = body.enabled
+      await this.save({ settings: this.settings })
+      this.analysis.configure()
+      if (body.enabled && this.room.state().connected) await this.room.inspect()
+      return stateResult()
+    }
+    if (path === '/api/comment-analysis/new-session') {
+      const room = this.room.state()
+      if (!room.connected) throw new Error('请先连接直播间。')
+      this.analysis.ensureSession(room.url, room.account?.user_id || '', true)
+      return stateResult()
+    }
+    if (path === '/api/comment-analysis/correct') { this.analysis.correct(String(body.id || ''), body); return stateResult() }
+    if (path === '/api/comment-analysis/viewed') { this.analysis.markViewed(String(body.id || '')); return stateResult() }
+    if (path === '/api/comment-analysis/retry') { this.analysis.retry(String(body.id || '')); return stateResult() }
     if (path === '/api/knowledge/upload') {
       const document = await this.job(signal => this.knowledge.upload(body, signal))
       this.record('log', `知识库文档已就绪：${document.filename}（${document.chunks} 个片段）`)
@@ -331,7 +377,19 @@ export class AssistantController extends EventEmitter {
       const documents = this.knowledge.getDocumentsByIds(docIds)
       const { product, settings, key } = await this.parse(body, { requireScript: false })
       if (!settings.base_url || !settings.model) throw new Error('请先在 Admin 管理后台配置 AI 模型地址和模型名称，再生成话术。')
-      const result = await this.job(signal => new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '', settings).generateScript(product, signal, documents), { allowWhileRunning: true })
+      const count = body.script_count ?? 1
+      if (!Number.isInteger(count) || count < 1 || count > 5) throw new Error('生成话术数量应为 1～5 的整数。')
+      const result = await this.job(async signal => {
+        const client = new ModelClient(settings.base_url, settings.model, key || process.env.LIVE_AI_API_KEY || '', settings)
+        const scripts = [], segments = []
+        for (let i = 0; i < count; i++) {
+          signal.throwIfAborted()
+          const draft = await client.generateScript(product, signal, documents, scripts)
+          if (scripts.some(text => text.replace(/\s+/gu, '') === draft.script.replace(/\s+/gu, ''))) throw new Error('AI 生成了重复话术，请重新生成。')
+          scripts.push(draft.script); segments.push(...draft.segments)
+        }
+        return { script_count: count, scripts, segments, script: segments.join('\n') }
+      }, { allowWhileRunning: true })
       // Return a draft. The browser applies it only if its source fields are unchanged.
       // Existing saved scripts stay intact until the user saves the resulting form.
       this.record('log', `话术生成依据：${documents[0].filename}`)
@@ -391,7 +449,7 @@ export class AssistantController extends EventEmitter {
       const probe = await this.job(async signal => {
         const result = await this.bridge.call('probe', {}, signal)
         this.probe = { languages: result.languages || [], voices: result.voices || [] }
-        this.record('log', 'OCR 语言：' + this.probe.languages.join('、')); this.record('log', '可用语音：' + this.probe.voices.join('、'))
+        this.record('log', '网页评论读取无需 OCR。'); this.record('log', '可用系统语音：' + (this.probe.voices.join('、') || '无'))
         return this.probe
       })
       return stateResult({ probe })
@@ -399,6 +457,23 @@ export class AssistantController extends EventEmitter {
     if (path === '/api/douyin/login') {
       const room = await this.job(signal => this.room.login(signal))
       return stateResult({ room })
+    }
+    if (path === '/api/douyin/logout') {
+      if (!this.logoutPromise) {
+        this.loggingOut = true
+        this.stop()
+        this.logoutPromise = (async () => {
+          // Abort preparation, playback and pending replies before clearing
+          // the browser profile. Closing also interrupts in-flight page work.
+          await this.room.close()
+          await Promise.allSettled([this.engine.completion, this.jobPromise, this.selectionPromise, this.roomInputPromise, this.saveQueue].filter(Boolean))
+          await this.room.logout()
+          this.settings.room_url = ''
+          await this.save({ product: this.product, settings: this.settings, key: this.key, voiceKey: this.voiceKey })
+        })().finally(() => { this.loggingOut = false; this.logoutPromise = null; this.notify() })
+      }
+      await this.logoutPromise
+      return stateResult({ room: this.room.state() })
     }
     if (path === '/api/douyin/account') {
       const room = await this.job(signal => this.room.inspectAccount(signal))
@@ -419,7 +494,22 @@ export class AssistantController extends EventEmitter {
       return stateResult({ room: await this.room.show() })
     }
     if (path === '/api/room/view/input') {
-      await this.job(signal => this.room.viewInput(body, signal))
+      const check = () => {
+        if (this.loggingOut || this.engine.running || this.starting || this.selecting) throw new Error('请先停止运行，再操作抖音页面。')
+        if (this.room.connecting) throw new Error('请等待直播间连接完成。')
+      }
+      check()
+      // Pointer down/up belong to one ordered interaction stream. Running
+      // each event as a global job lets account detection reject mouse-up,
+      // leaving the official page with its mouse button stuck down.
+      if (!this.roomInputController || this.roomInputController.signal.aborted) this.roomInputController = new AbortController()
+      const signal = this.roomInputController.signal
+      const operation = (this.roomInputPromise || Promise.resolve()).catch(() => {}).then(async () => {
+        signal.throwIfAborted(); check()
+        await this.room.viewInput(body, signal)
+      })
+      this.roomInputPromise = operation
+      await operation
       return {}
     }
     if (path === '/api/room/inspect') {
@@ -431,10 +521,10 @@ export class AssistantController extends EventEmitter {
     }
     if (path === '/api/open-data') { await mkdir(dataDir(), { recursive: true }); await this.bridge.call('open', { path: dataDir() }); return { path: dataDir() } }
     if (['/api/try-speech', '/api/test-tablet-audio', '/api/voice/try'].includes(path)) {
-      const parsed = await this.parse(body)
+      const parsed = await this.parse(body, { requireScript: path !== '/api/voice/try' })
       if (path === '/api/voice/try') parsed.settings.speech_provider = 'cosyvoice'
       const speaker = new SpeechService(parsed.settings, this.bridge, parsed.voiceKey)
-      const text = path === '/api/test-tablet-audio' ? '这是直播助理的收音测试。请检查平板是否能清晰收到电脑音箱的声音。' : broadcastSegments(parsed.product)[0]
+      const text = path === '/api/test-tablet-audio' ? '这是直播助理的收音测试。请检查平板是否能清晰收到电脑音箱的声音。' : broadcastSegments(parsed.product)[0] || '你好，这是我的直播音色，欢迎来到直播间。'
       const result = await this.job(signal => speaker.speak(text, signal), { background: true })
       return stateResult(result)
     }
@@ -468,6 +558,16 @@ export class AssistantController extends EventEmitter {
       const target = join(directory, basename(String(body.filename), extension).replace(/[^A-Za-z0-9\u4e00-\u9fff_-]/gu, '_').slice(0, 40) + '_' + randomUUID() + extension)
       await writeFile(target, data)
       try { return stateResult(await this.sample(target)) } catch (e) { await unlink(target); throw e }
+    }
+    if (path === '/api/voice/select') {
+      this.assertIdle()
+      const incoming = body.settings || {}
+      const settings = Object.fromEntries(['clone_voice_id', 'clone_speed'].filter(key => key in incoming).map(key => [key, incoming[key]]))
+      settings.speech_provider = 'cosyvoice'
+      const parsed = await this.parse({ settings, sync_profile_binding: true }, { requireScript: false })
+      validateSpeechSettings(parsed.settings)
+      await this.save(parsed)
+      return stateResult()
     }
     if (path.startsWith('/api/voice/')) {
       this.assertIdle()
@@ -539,6 +639,31 @@ export class AssistantController extends EventEmitter {
   }
   async adminAction(path, body = {}) {
     if (path === '/api/admin/state') return { admin_state: this.adminState(), state: this.state() }
+    if (['/api/admin/comment-analysis/save', '/api/admin/comment-analysis/test'].includes(path)) {
+      const action = body.api_key_action || 'keep'
+      if (!['keep', 'set', 'clear'].includes(action)) throw new Error('评论分析密钥操作无效。')
+      const key = action === 'clear' ? '' : action === 'set' ? String(body.api_key || '').trim() : this.analysisKey
+      if (action === 'set' && (!key || key.length > 4096)) throw new Error('请填写有效的 DeepSeek API Key。')
+      const model = String(body.model ?? this.settings.analysis_model ?? DEFAULT_ANALYSIS_MODEL).trim()
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(model)) throw new Error('请填写有效的 DeepSeek 模型名称。')
+      if (path.endsWith('/test')) {
+        if (!key) throw new Error('请先填写 DeepSeek 评论分析 API Key。')
+        this.analysisTestController?.abort()
+        const controller = new AbortController(); this.analysisTestController = controller
+        try {
+          const [result] = await analyzeComments([{ id: 'connection-test', text: '太贵了，便宜点我就买' }], { key, model, signal: controller.signal })
+          return { result, tested_model: model }
+        } finally { if (this.analysisTestController === controller) this.analysisTestController = null }
+      }
+      const protectedKey = await this.bridge.protect(key)
+      this.analysisKey = key
+      this.settings.analysis_api_key_protected = protectedKey
+      this.settings.analysis_model = model
+      if (!key) this.settings.comment_analysis_enabled = false
+      this.analysis.configure()
+      await this.save({ settings: this.settings })
+      return { admin_state: this.adminState(), state: this.state() }
+    }
     if (path === '/api/admin/model/save') {
       this.assertIdle()
       const { provider, baseUrl, model, key } = this.resolveAdminModelInput(body)

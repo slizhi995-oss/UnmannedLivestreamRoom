@@ -30,7 +30,7 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(app.url)
   await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value)
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   // Uploading or receiving SSE must preserve other unsaved forms.
   await page.locator('[data-tab="product"]').click()
   await page.locator('#inpProdPoints').fill('尚未保存的新播报稿')
@@ -45,7 +45,7 @@ try {
   await page.screenshot({ path: `${output}/desktop.png`, fullPage: true })
   await page.reload()
   await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value)
-  await page.locator('#btnWelcomeLogin').click(); await page.locator('[data-tab="knowledge"]').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' }); await page.locator('[data-tab="knowledge"]').click()
   assert.match(await page.locator('#knowledgeDocuments').textContent(), /清洗指南.md/)
   // Failed files must not replace successfully indexed documents.
   await page.locator('#knowledgeFiles').setInputFiles({ name: '损坏.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a pdf') })

@@ -1,6 +1,6 @@
 /** Runs inside the room page. No requests, credentials, private APIs or OCR. */
 export function installRoomReader() {
-  const readerVersion = 8
+  const readerVersion = 12
   if (window.__liveAssistantRoom?.version === readerVersion) return
   window.__liveAssistantRoom?.dispose?.()
   let sequence = 0, dirty = true
@@ -9,6 +9,79 @@ export function installRoomReader() {
   const clean = value => (value || '').normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim()
   const visible = el => el instanceof Element && !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
   const all = (selector, root = document) => [...root.querySelectorAll(selector)]
+  let renderText = '', renderUser = null
+  const validNickname = value => value && !/^(登录|头像|我的头像|用户头像|我|我的主页|个人主页|我的作品|我的喜欢|我的收藏|关注|粉丝|退出登录)$/.test(value)
+  const profileId = link => {
+    try {
+      const url = new URL(link.getAttribute('href'), location.href)
+      if (!['http:', 'https:'].includes(url.protocol) || !['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(url.hostname)) return ''
+      const id = /^\/user\/([^/]+)\/?$/.exec(url.pathname)?.[1] || ''
+      return id
+    } catch { return '' }
+  }
+  function navigationAccount() {
+    // The current Jingxuan layout uses divs, empty avatar alt text and a hidden
+    // account menu. A visible avatar in this specific self-navigation area is
+    // required; feed/host avatars must never become login evidence.
+    const navigation = document.getElementById('douyin-header-menuCt')
+    if (!navigation) return null
+    const links = all('[data-e2e="live-avatar"]', navigation).filter(visible)
+      .map(avatar => avatar.closest('a[href]')).filter(link => link && navigation.contains(link) && profileId(link))
+    const ids = [...new Set(links.map(profileId))]
+    if (ids.length !== 1) return null
+    const navigationId = ids[0], link = links[0]
+    const text = document.getElementById('RENDER_DATA')?.textContent || ''
+    if (text !== renderText) {
+      renderText = text; renderUser = null
+      if (text && text.length <= 2_000_000) {
+        try { renderUser = JSON.parse(text).app?.user || null }
+        catch { try { renderUser = JSON.parse(decodeURIComponent(text)).app?.user || null } catch {} }
+      }
+    }
+    const info = renderUser?.info
+    const matches = renderUser?.isLogin === true && renderUser.statusCode === 0 && info &&
+      (navigationId === 'self' || [info.secUid, info.sec_uid, info.uid].some(id => id != null && String(id) === navigationId))
+    const userId = navigationId === 'self' ? matches && String(info.secUid || info.sec_uid || info.uid || '') : navigationId
+    if (!userId || userId === 'self') return null
+    const menu = link.parentElement?.querySelector('[class*="userMenuPanel"]') || navigation.querySelector('[class*="userMenuPanel"]')
+    // Read only the identity row around the menu avatar, excluding liked
+    // videos, history and other links that also point at /user/self.
+    const card = menu?.querySelector('[data-e2e="live-avatar"]')?.closest('a[href]')?.parentElement
+    const names = card ? [...new Set(all('a[href*="/user/"]', card).filter(item => [navigationId, userId].includes(profileId(item)))
+      .map(item => clean(item.textContent)).filter(validNickname))] : []
+    const nickname = names.length === 1 ? names[0] : names.length === 0 && matches ? clean(info.nickname) : ''
+    if (!validNickname(nickname)) return null
+    if (navigationId === 'self' && nickname !== clean(info.nickname)) return null
+    const avatar = link.querySelector('img')?.getAttribute('src') || (matches ? info.avatarUrl : '') || ''
+    return { logged_in: true, nickname, user_id: userId,
+      platform_id: matches ? String(info.uniqueId || info.shortId || '') : '',
+      avatar_url: /^https?:\/\//i.test(avatar) ? avatar : '' }
+  }
+  function selfAccount() {
+    // Only explicit self-account/navigation areas may identify the logged-in
+    // user. A host card or a comment nickname is never a login identity.
+    const self = document.querySelector('[data-e2e="user-self"],header [data-e2e="user-info"],nav [data-e2e="user-info"],header [data-e2e="user-profile"],[data-e2e="top-nav"] [data-e2e="user-info"]')
+    const link = self?.querySelector('a[href*="/user/"]') || (self?.matches('a[href*="/user/"]') ? self : null)
+    const nickname = clean(self?.querySelector('[data-e2e="user-nickname"],[class*="nickname"],[class*="user-name"]')?.textContent || self?.querySelector('img')?.getAttribute('alt'))
+    const avatar = self?.querySelector('img')?.getAttribute('src') || ''
+    return link && nickname && !/^(登录|头像|我的头像|用户头像|我)$/.test(nickname)
+      ? { logged_in: true, nickname, user_id: link.getAttribute('href').split('/user/')[1]?.split(/[?#/]/)[0] || '', platform_id: '', avatar_url: /^https?:\/\//i.test(avatar) ? avatar : '' }
+      : navigationAccount()
+  }
+  if (location.hostname !== 'live.douyin.com' || !/^\/(?:follow\/live\/|live\/)?\d+\/?$/.test(location.pathname)) {
+    // Login pages stay under the user's control. Read identity on demand;
+    // never mute media, mark editors or run continuous room scans here.
+    window.__liveAssistantRoom = {
+      version: readerVersion,
+      snapshot() {
+        const verification = all('[id*="captcha"],[class*="captcha"],iframe[src*="captcha"]').some(visible)
+        const login = all('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').some(el => visible(el) && /登录|扫码/.test(el.innerText)) ||
+          all('#douyin-header-menuCt button,#douyin-header-menuCt [role="button"]').some(el => visible(el) && /^(登录|立即登录)$/.test(clean(el.innerText)))
+        return { account: selfAccount(), status: verification ? 'verification' : login ? 'login_required' : 'waiting', chat_found: false, input_found: false, send_found: false, comments: [] }
+      },
+    }
+    return
+  }
   const contentSelector = '[data-e2e="chat-message-text"],[data-e2e="message-content"],[class*="content-with-emoji"],[class*="chat-message-content"],[class*="chatMessageContent"]'
   const userSelector = '[data-e2e="chat-message-user"],[data-e2e="message-user"],[class*="nickname"],[class*="NickName"],[class*="user-name"],[class*="userName"],a[href*="/user/"]'
   const rowSelector = '[data-e2e="chat-message"],[data-e2e="live-chat-message"],[data-message-id],[data-msg-id],[class*="chatroom___item"],[class*="chat-item"],[class*="chatItem"],[class*="ChatMessage"]'
@@ -112,21 +185,16 @@ export function installRoomReader() {
     const displaced = all('div,p,span').some(el => visible(el) && /^(?:账号已在其他地方进入直播间|已退出直播间[，,\s]*无法评论)[。！!\s]*$/.test(clean(el.innerText || el.textContent)))
     const loginDialog = all('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').find(el => visible(el) && /登录|扫码/.test(el.innerText))
     const loginInput = input && /登录后|登录即可|请先登录/.test([input.getAttribute('placeholder'), input.getAttribute('data-placeholder'), input.parentElement?.innerText].join(' '))
-    const loginComposer = !input && all('div,p,span').some(el => visible(el) && /^(?:需先登录[，,\s]*才能开始聊天|登录后即可参与互动)$/.test(clean(el.textContent)))
+    // textContent includes hidden login placeholders inside visible wrappers.
+    // Only rendered text is evidence that this page actually needs a login.
+    const loginComposer = !input && all('div,p,span').some(el => visible(el) && /^(?:需先登录[，,\s]*才能开始聊天|登录后即可参与互动)$/.test(clean(el.innerText)))
     const inputReady = !!input && !input.disabled && !input.readOnly && input.getAttribute('aria-disabled') !== 'true' && !loginInput
     let status = root ? 'ready' : 'waiting', message = root ? `${away ? '抖音提示主播暂时离开。' : ''}已自动定位评论区，当前读取到 ${comments.length} 条评论。${comments.length ? '' : '等待观众发言。'}` : '直播页面已打开，正在自动等待评论区加载。可点击“打开外部直播窗口”查看页面状态。'
     if (displaced) { status = 'session_conflict'; message = '抖音提示同一账号在其他直播标签看播，当前页面已退出，无法读取评论。点击“连接直播间”恢复；请保留一个直播标签。' }
     else if (ended) { status = 'ended'; message = '直播已结束或尚未开播，请检查房间链接。' }
     else if (verification) { status = 'verification'; message = '直播页面需要验证，请在外部直播窗口手动完成。' }
-    else if (loginDialog || loginInput || loginComposer) { status = 'login_required'; message = '请在外部直播窗口登录，完成后会自动检测评论区。' }
-    // Only explicit self-account/navigation areas may identify the logged-in user.
-    // Room host cards and comment nicknames must never be used as login identity.
-    const self = document.querySelector('[data-e2e="user-self"],header [data-e2e="user-info"],nav [data-e2e="user-info"],header [data-e2e="user-profile"],[data-e2e="top-nav"] [data-e2e="user-info"]')
-    const selfLink = self?.querySelector('a[href*="/user/"]') || (self?.matches('a[href*="/user/"]') ? self : null)
-    const nickname = clean(self?.querySelector('[data-e2e="user-nickname"],[class*="nickname"],[class*="user-name"]')?.textContent || self?.querySelector('img')?.getAttribute('alt'))
-    const rawAvatar = self?.querySelector('img')?.getAttribute('src') || ''
-    const avatarUrl = /^https?:\/\//i.test(rawAvatar) ? rawAvatar : ''
-    const account = selfLink && nickname && !/^(登录|头像|我的头像|用户头像|我)$/.test(nickname) ? { logged_in: true, nickname, user_id: selfLink.getAttribute('href').split('/user/')[1]?.split(/[?#/]/)[0] || '', platform_id: '', avatar_url: avatarUrl } : null
+    else if (loginDialog || loginInput || loginComposer) { status = 'login_required'; message = '请点击登录当前直播页，在官方网页完成登录后会自动检测评论区。' }
+    const account = selfAccount()
     const sendReady = !!send && !send.hasAttribute('disabled') && send.getAttribute('aria-disabled') !== 'true' && !send.matches('.disable,.disabled,[data-disabled="true"]') && getComputedStyle(send).pointerEvents !== 'none'
     current = { chat_found: !!root && !displaced, input_found: inputReady && !displaced, send_found: sendReady && !displaced, send_present: !!send && !displaced, comments: displaced ? [] : comments.slice(-200), status, message, account }
   }
