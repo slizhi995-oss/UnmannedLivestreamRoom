@@ -1,3 +1,4 @@
+import { COMPANY_NAME } from './lib/brand'
 export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitAdmin }) {
   let adminToken = sessionStorage.getItem("live-admin-token") || "";
   let adminState = null;
@@ -511,7 +512,7 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
     $("welcomePage").hidden = true;
     $("workspacePage").hidden = true;
     $("adminPage").hidden = false;
-    document.title = "智播助手 · Admin 管理后台";
+    document.title = `${COMPANY_NAME} · Admin 管理后台`;
 
     try {
       const session = await adminFetch("/api/admin/session");

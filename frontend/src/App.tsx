@@ -1,3 +1,4 @@
+import { CompanyBrand } from "@/components/company-brand"
 import { BrowserAudioPlayer } from "@/components/browser-audio-player"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -18,19 +19,10 @@ export default function App() { return (<>
 
   <WelcomeHero />
   <div className={"app-shell"} id={"workspacePage"} hidden={true}>
-    
+
     <aside className={"sidebar"}>
-      <div className={"brand"}>
-        <div className={"brand-mark"} aria-hidden={"true"}>
-          <svg viewBox={"0 0 24 24"} fill={"none"} stroke={"currentColor"} strokeWidth={"2"}>
-            <path d={"M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"}></path>
-            <path d={"M19 10v2a7 7 0 0 1-14 0v-2"}></path>
-            <line x1={"12"} y1={"19"} x2={"12"} y2={"22"}></line>
-          </svg>
-        </div>
-        <div className={"brand-text"}>
-          <div className={"brand-title"}>{"智播助手"}</div>
-        </div>
+      <div className="brand">
+        <CompanyBrand variant="product" />
       </div>
 
       <nav className={"nav-menu"} aria-label={"主导航"}>

@@ -1,4 +1,5 @@
-import { ArrowLeft, Bot, CheckCircle2, KeyRound, Lock, LogOut, ShieldCheck, Sparkles } from 'lucide-react'
+import { CompanyBrand } from "@/components/company-brand"
+import { ArrowLeft, CheckCircle2, KeyRound, Lock, LogOut, ShieldCheck, Sparkles } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -63,9 +64,7 @@ export function AdminPortal() {
       <div className="admin-console-shell" id="adminConsoleView" hidden>
         <header className="admin-topbar">
           <div className="admin-topbar-left">
-            <div className="admin-brand-mark" aria-hidden="true">
-              <Bot size={20} />
-            </div>
+            <div className="admin-company-brand"><CompanyBrand variant="compact" /></div>
             <div>
               <div className="admin-topbar-title">
                 <span>Admin 模型与系统管理后台</span>

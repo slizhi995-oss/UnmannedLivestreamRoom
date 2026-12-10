@@ -90,31 +90,21 @@ html, body {
   margin-bottom: 14px;
 }
 
-.brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  color: #fff;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22);
-}
+.company-lockup { display: block; width: 420px; max-width: 100%; height: auto; }
+.company-brand-compact { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.company-brand-symbol { display: block; width: 44px; height: 34px; flex-shrink: 0; overflow: hidden; }
+.company-brand-name { display: flex; flex-direction: column; gap: 2px; color: var(--text-primary); font-size: 13px; font-weight: 650; line-height: 1.55; white-space: nowrap; }
+.company-brand-name > span:last-child { font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.company-brand-product { display: inline-flex; align-items: center; gap: 12px; white-space: nowrap; color: var(--text-primary); }
+.company-brand-product .company-brand-symbol { width: 44px; height: 34px; margin-right: 2px; }
+.company-brand-short-name { font-size: 23px; font-weight: 750; line-height: 1.2; letter-spacing: -0.03em; }
+.company-brand-product-name { color: #f5a400; font-size: 22px; font-weight: 750; line-height: 1.2; }
+.sidebar .company-brand-product { gap: 9px; }
+.sidebar .company-brand-product .company-brand-symbol { width: 38px; height: 30px; margin-right: 0; }
+.sidebar .company-brand-short-name { font-size: 20px; }
+.sidebar .company-brand-product-name { font-size: 19px; }
 
-.brand-mark svg {
-  width: 19px;
-  height: 19px;
-}
 
-.brand-title {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 
 .version-tag {
   font-size: 11px;

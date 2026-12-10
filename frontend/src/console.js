@@ -1,3 +1,4 @@
+import { COMPANY_NAME } from './lib/brand'
 import { browserAudioClientId } from './components/browser-audio-player'
 import { createAdminController } from './admin-controller'
 import { createKnowledgeController } from './knowledge-controller'
@@ -70,7 +71,7 @@ export function initializeConsole() {
     $("welcomePage").hidden = true;
     $("adminPage").hidden = true;
     $("workspacePage").hidden = false;
-    document.title = "智播助手 · 网页控制台";
+    document.title = `${COMPANY_NAME} · 网页控制台`;
     const heading = document.querySelector(".tab-panel.active h1");
     if (heading) { heading.setAttribute("tabindex", "-1"); heading.focus({ preventScroll: true }); }
     return true;
@@ -80,7 +81,7 @@ export function initializeConsole() {
     $("adminPage").hidden = true;
     $("workspacePage").hidden = true;
     $("welcomePage").hidden = false;
-    document.title = "智播助手 · 欢迎";
+    document.title = `${COMPANY_NAME} · 欢迎`;
   }
 
   function renderSidebarAccount(account = {}) {
@@ -1712,7 +1713,7 @@ export function initializeConsole() {
   }
 
   async function init() {
-    document.title = "智播助手 · 欢迎";
+    document.title = `${COMPANY_NAME} · 欢迎`;
     wireEvents();
     window.addEventListener("hashchange", () => {
       if (isAdminRoute()) admin.open();
