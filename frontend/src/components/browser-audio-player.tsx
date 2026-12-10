@@ -6,13 +6,11 @@ export const browserAudioClientId = crypto.randomUUID()
 const token = () => (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
 
 export function BrowserAudioPlayer() {
-  const [active, setActive] = useState(false)
   const [connected, setConnected] = useState(false)
   const [message, setMessage] = useState('网页声音连接中…')
   const [blocked, setBlocked] = useState(false)
   const client = useRef(browserAudioClientId)
   const jobs = useRef(new Map<string, Job>())
-  const context = useRef<AudioContext | null>(null)
 
   const post = async (path: string, body: object) => {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token() }, body: JSON.stringify({ client: client.current, ...body }), keepalive: true })
@@ -57,9 +55,9 @@ export function BrowserAudioPlayer() {
     const receive = (event: Event) => {
       const command: Command = (event as CustomEvent).detail
       if (command.action === 'owner') {
-        setConnected(true); setActive(!!command.active)
+        setConnected(true)
         if (!command.active) stopAll()
-        setMessage(command.active ? '网页声音已连接' : '声音由另一个标签页播放')
+        setMessage('网页声音已连接')
         return
       }
       if (!command.id) return
@@ -105,30 +103,18 @@ export function BrowserAudioPlayer() {
     const disconnected = () => { stopAll(); setConnected(false); setMessage('网页声音连接中断，正在重连…') }
     window.addEventListener('assistant-audio-command', receive)
     window.addEventListener('assistant-audio-disconnected', disconnected)
-    return () => { window.removeEventListener('assistant-audio-command', receive); window.removeEventListener('assistant-audio-disconnected', disconnected); stopAll(); context.current?.close(); context.current = null }
+    return () => { window.removeEventListener('assistant-audio-command', receive); window.removeEventListener('assistant-audio-disconnected', disconnected); stopAll() }
   }, [])
 
-  const enable = async () => {
-    try {
-      // These calls stay inside the click gesture, so autoplay can be unlocked.
-      for (const job of jobs.current.values()) if (job.blocked && !job.paused) start(job)
-      if (!context.current) context.current = new AudioContext()
-      await context.current.resume()
-      await post('/api/audio/claim', {})
-      if (!jobs.current.size) {
-        const oscillator = context.current.createOscillator(), gain = context.current.createGain()
-        oscillator.frequency.value = 660; gain.gain.value = .06
-        oscillator.connect(gain); gain.connect(context.current.destination)
-        oscillator.start(); oscillator.stop(context.current.currentTime + .2)
-      }
-      setMessage('网页声音已启用，请保持此页面打开')
-    } catch (error) { setMessage((error as Error).message) }
+  const enable = () => {
+    // Retry within the click gesture only when the browser actually blocks play().
+    for (const job of jobs.current.values()) if (job.blocked && !job.paused) start(job)
   }
 
-  return <aside className="browser-audio-control" aria-label="网页声音">
+  return <aside className="browser-audio-control" aria-label="网页声音" hidden={!blocked}>
     <span role="status">{message}</span>
     <button id="btnEnableBrowserAudio" className="btn btn-outline btn-sm" disabled={!connected} onClick={enable}>
-      {blocked ? '启用声音，继续播报' : active ? '测试网页声音' : '在本页播放声音'}
+      启用声音，继续播报
     </button>
   </aside>
 }

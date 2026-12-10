@@ -1,0 +1,88 @@
+{
+  "note": "人工按当前购买意向判定规则预标注；不是通用准确率基准。",
+  "comment_count": 20,
+  "viewer_count": 18,
+  "purchase_viewers": 8,
+  "results": [
+    {
+      "id": "sample-01",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-02",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-03",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-04",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-05",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-06",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-07",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-08",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-09",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-10",
+      "has_purchase_intent": true
+    },
+    {
+      "id": "sample-11",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-12",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-13",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-14",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-15",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-16",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-17",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-18",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-19",
+      "has_purchase_intent": false
+    },
+    {
+      "id": "sample-20",
+      "has_purchase_intent": false
+    }
+  ]
+}

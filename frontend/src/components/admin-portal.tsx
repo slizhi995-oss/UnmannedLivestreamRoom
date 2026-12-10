@@ -1,4 +1,5 @@
-import { ArrowLeft, Bot, CheckCircle2, KeyRound, Lock, LogOut, ShieldCheck, Sparkles } from 'lucide-react'
+import { CompanyBrand } from "@/components/company-brand"
+import { ArrowLeft, CheckCircle2, KeyRound, Lock, LogOut, ShieldCheck, Sparkles } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -63,9 +64,7 @@ export function AdminPortal() {
       <div className="admin-console-shell" id="adminConsoleView" hidden>
         <header className="admin-topbar">
           <div className="admin-topbar-left">
-            <div className="admin-brand-mark" aria-hidden="true">
-              <Bot size={20} />
-            </div>
+            <div className="admin-company-brand"><CompanyBrand variant="compact" /></div>
             <div>
               <div className="admin-topbar-title">
                 <span>Admin 模型与系统管理后台</span>
@@ -106,7 +105,7 @@ export function AdminPortal() {
           </Card>
 
           <Card className="card" id="adminCommentAnalysisConfig">
-            <div className="card-header"><div><h2>评论分析专用模型 · DeepSeek</h2><p className="hint-line">仅用于情绪、购买意向与问题标签分析，独立于直播问答和话术模型。开启后，将评论正文发送至 DeepSeek 分析。</p></div><Badge className="badge badge-neutral" id="adminAnalysisKeyBadge">未设置密钥</Badge></div>
+            <div className="card-header"><div><h2>评论分析专用模型 · DeepSeek</h2><p className="hint-line">每 20 分钟汇总一次观众购买意向，独立于直播问答和话术模型。仅将评论正文和内部编号发送至 DeepSeek 分析。</p></div><Badge className="badge badge-neutral" id="adminAnalysisKeyBadge">未设置密钥</Badge></div>
             <div className="form-grid-2">
               <div className="form-group"><Label htmlFor="adminAnalysisBase">API 基础地址</Label><Input id="adminAnalysisBase" value="https://api.deepseek.com" readOnly /></div>
               <div className="form-group">
@@ -123,7 +122,7 @@ export function AdminPortal() {
                 <Button type="button" className="btn btn-ghost btn-sm" id="adminAnalysisClearKey">清除密钥</Button>
               </div>
             </div>
-            <div className="status-banner" id="adminAnalysisStatus" role="status">填写密钥并保存后，可在开播工作台开启评论分析。</div>
+            <div className="status-banner" id="adminAnalysisStatus" role="status">首次保存密钥后自动开启汇总，可在开播工作台的“观众评论 → 评论分析”中暂停。</div>
             <div className="btn-row"><Button type="button" className="btn btn-primary" id="adminAnalysisSave">保存评论分析配置</Button><Button type="button" className="btn btn-primary-soft" id="adminAnalysisTest">测试评论分析连接</Button></div>
           </Card>
 

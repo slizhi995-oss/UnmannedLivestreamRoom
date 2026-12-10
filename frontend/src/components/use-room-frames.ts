@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 
 // Decode the next frame before displaying it, and keep the last good frame
 // during a temporary capture failure. Object URLs live until React replaces them.
-export function useRoomFrames(target: 'room' | 'login', enabled: boolean, identity = '') {
+export function useRoomFrames(target: 'room' | 'login', enabled: boolean, identity = '', viewport?: { width: number; height: number }) {
   const [source, setSource] = useState('')
   const [error, setError] = useState('')
   const [updated, setUpdated] = useState('')
+  const captureViewport = useRef(viewport)
+  captureViewport.current = viewport
   const urls = useRef(new Set<string>())
   const release = (url: string) => { URL.revokeObjectURL(url); urls.current.delete(url) }
 
@@ -22,7 +24,12 @@ export function useRoomFrames(target: 'room' | 'login', enabled: boolean, identi
       try {
         if (document.visibilityState === 'hidden') return
         const token = (window as unknown as { __ASSISTANT_TOKEN__?: string }).__ASSISTANT_TOKEN__ || sessionStorage.getItem('live-assistant-token') || ''
-        const response = await fetch(`/api/room/view/frame?target=${target}`, {
+        const query = new URLSearchParams({ target })
+        const size = captureViewport.current
+        if (target === 'room' && size) {
+          query.set('width', String(size.width)); query.set('height', String(size.height))
+        }
+        const response = await fetch(`/api/room/view/frame?${query}`, {
           headers: { 'X-Assistant-Token': token }, signal: abort.signal, cache: 'no-store',
         })
         if (!response.ok) throw new Error((await response.json()).error || '画面暂时不可用')
@@ -31,6 +38,9 @@ export function useRoomFrames(target: 'room' | 'login', enabled: boolean, identi
         const image = new Image()
         image.src = next
         await image.decode()
+        if (target === 'room' && size && Math.abs(image.naturalWidth * size.height / (image.naturalHeight * size.width) - 1) > 0.01) {
+          throw new Error('直播画面尺寸未同步，请重启直播助理后重试。')
+        }
         if (abort.signal.aborted) return
         setSource(next); next = ''
         setError('')

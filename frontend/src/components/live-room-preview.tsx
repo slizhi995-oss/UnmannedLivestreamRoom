@@ -8,8 +8,6 @@ type RoomState = { url?: string; status?: string; message?: string }
 export function LiveRoomPreview() {
   const container = useRef<HTMLElement>(null)
   const screen = useRef<HTMLDivElement>(null)
-  const [fill, setFill] = useState(true)
-  const [frameRatio, setFrameRatio] = useState(1.6)
   const [screenSize, setScreenSize] = useState({ width: 0, height: 0 })
   const [room, setRoom] = useState<RoomState>({})
   const [liveStage, setLiveStage] = useState(false)
@@ -20,7 +18,15 @@ export function LiveRoomPreview() {
   const [running, setRunning] = useState(false)
   const [loggingIn, setLoggingIn] = useState(false)
   const connected = !!room.url && !['disconnected', 'connecting'].includes(room.status || '')
-  const { source, error, updated, setError } = useRoomFrames('room', visible && connected && liveStage, `${room.url || ''}:${retry}`)
+  // Keep the remote desktop page and this display at the same aspect ratio.
+  // A desktop-sized viewport preserves Douyin's video and right-hand comments.
+  const ratio = screenSize.width / screenSize.height
+  const width = Math.max(1280, 720 * ratio)
+  const height = width / ratio
+  const scale = Math.min(1, 4096 / Math.max(width, height))
+  const viewport = screenSize.width > 0 && screenSize.height > 0
+    ? { width: Math.round(width * scale), height: Math.round(height * scale) } : undefined
+  const { source, error, updated, setError } = useRoomFrames('room', visible && connected && liveStage && !!viewport, `${room.url || ''}:${retry}`, viewport)
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
@@ -53,9 +59,6 @@ export function LiveRoomPreview() {
       <div className="btn-row">
         <span className={`badge ${source ? 'badge-success' : 'badge-neutral'}`}>{source ? '画面同步中' : connected ? '等待画面' : '未连接'}</span>
         <button className="btn btn-ghost btn-sm" disabled={!connected} onClick={() => setRetry(value => value + 1)}>刷新</button>
-        <button className="btn btn-outline btn-sm" disabled={!source} aria-pressed={!fill}
-          title={fill ? '缩小画面，一次显示完整网页' : '等比例铺满预览框，可滚动查看完整网页'}
-          onClick={() => setFill(value => !value)}>{fill ? '完整显示' : '铺满画面'}</button>
         <button className="btn btn-outline btn-sm" disabled={!connected || opening} onClick={async () => {
           setOpening(true); setOpenError('')
           try {
@@ -108,14 +111,8 @@ export function LiveRoomPreview() {
     </div>}
     {openError && <p className="hint-line" role="alert">{openError}</p>}
     <div className="live-preview-screen" ref={screen}>
-      {source ? <div className="live-preview-viewport" data-fit={fill ? 'fill' : 'contain'} tabIndex={0}
-        role="region" aria-label={fill ? '直播间画面，可滚动查看完整网页' : '直播间完整网页画面'}>
-        <img src={source} alt="已连接抖音直播间的完整页面画面"
-          onLoad={event => setFrameRatio(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight)}
-          style={fill ? {
-            width: Math.max(screenSize.width, screenSize.height * frameRatio),
-            height: Math.max(screenSize.height, screenSize.width / frameRatio),
-          } : undefined} />
+      {source ? <div className="live-preview-viewport" role="region" aria-label="直播间实时画面，包含完整评论区">
+        <img src={source} alt="直播间实时画面及右侧完整评论区" />
       </div> : <div className="live-preview-empty">
         <MonitorPlay size={42} strokeWidth={1.3} aria-hidden="true" />
         <strong>{error ? '画面暂时不可用' : connected ? '正在获取直播间画面…' : '在这里查看你的直播间'}</strong>
@@ -123,7 +120,7 @@ export function LiveRoomPreview() {
         {!connected && <button className="btn btn-primary-soft" onClick={() => window.dispatchEvent(new CustomEvent('assistant-goto-prepare'))}>前往连接直播间</button>}
       </div>}
     </div>
-    <div className="live-preview-footer"><span>{fill ? '铺满画面 · 可滚动查看全页' : '完整页面'} · 静音预览 · 约每秒刷新一次</span><span>{updated ? `最近更新 ${updated}` : '连接与播报状态以工作台提示为准'}</span></div>
+    <div className="live-preview-footer"><span>实时画面 · 静音 · 自动同步</span><span>{updated ? `最近更新 ${updated}` : '连接与播报状态以工作台提示为准'}</span></div>
     {error && source && <p role="status" className="hint-line">{error}</p>}
   </section>
 }

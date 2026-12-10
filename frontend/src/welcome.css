@@ -260,24 +260,9 @@
   animation: welcome-rise .9s cubic-bezier(.2, .7, .2, 1) both;
 }
 
-.welcome-page--v2 .welcome-brand { display: flex; align-items: center; gap: 12px; }
-
-.welcome-page--v2 .welcome-brand-mark {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  color: #fff;
-  background: linear-gradient(135deg, rgba(254, 44, 85, 0.95), rgba(124, 58, 237, 0.9) 55%, rgba(37, 244, 238, 0.95));
-  box-shadow: 0 8px 26px rgba(254, 44, 85, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.4);
-}
-.welcome-page--v2 .welcome-brand-mark svg { width: 18px; height: 18px; }
-
-.welcome-page--v2 .welcome-brand-text { display: flex; flex-direction: column; line-height: 1.15; }
-.welcome-page--v2 .welcome-brand-text strong { font-size: 16px; font-weight: 700; letter-spacing: .04em; }
-.welcome-page--v2 .welcome-brand-text small { margin-top: 3px; font-size: 10px; font-weight: 600; letter-spacing: .28em; color: rgba(226, 232, 240, 0.48); }
+.welcome-page--v2 .welcome-brand { display: flex; align-items: center; min-width: 0; }
+.welcome-page .company-brand-product { color: #f8fafc; }
+.welcome-v1-brand { position: absolute; top: 32px; left: clamp(24px, 5vw, 80px); right: 24px; z-index: 3; pointer-events: none; }
 
 .welcome-page--v2 .welcome-admin-btn {
   display: inline-flex;
@@ -487,8 +472,12 @@
 }
 
 @media (max-width: 520px) {
+  .welcome-page .company-brand-product { gap: 8px; }
+  .welcome-page .company-brand-product .company-brand-symbol { width: 34px; height: 28px; margin-right: 0; }
+  .welcome-page .company-brand-short-name { font-size: 18px; }
+  .welcome-page .company-brand-product-name { font-size: 17px; }
+  .welcome-page--v2 .welcome-nav > .welcome-admin-btn { flex-shrink: 0; white-space: nowrap; }
   .welcome-page--v2 .welcome-title { font-size: clamp(32px, 9.6vw, 46px); }
-  .welcome-page--v2 .welcome-brand-text small { display: none; }
   .welcome-page--v2 .welcome-login { min-width: 0; width: 100%; }
   .welcome-page--v2 .welcome-cta { align-items: stretch; }
   .welcome-page--v2 .welcome-flow-icon { width: 34px; height: 34px; }

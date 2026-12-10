@@ -1,4 +1,5 @@
-import { ANALYSIS_SENTIMENTS, ANALYSIS_INTENTS, ANALYSIS_MODEL_PRESETS } from '../../shared/comment-analysis.mjs'
+import { COMPANY_NAME } from './lib/brand'
+import { ANALYSIS_MODEL_PRESETS } from '../../shared/comment-analysis.mjs'
 
 export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitAdmin }) {
   let adminToken = sessionStorage.getItem("live-admin-token") || "";
@@ -351,7 +352,7 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
             if (result.state) onStateUpdate?.(result.state);
             showToast('DeepSeek 评论分析配置已独立保存。', 'success');
           } else {
-            $('adminAnalysisStatus').textContent = `连接成功 · ${result.tested_model}。示例“太贵了，便宜点我就买”：${ANALYSIS_SENTIMENTS[result.result.sentiment]} / ${ANALYSIS_INTENTS[result.result.purchase_intent]}。依据：${result.result.reason}`;
+            $('adminAnalysisStatus').textContent = `连接成功 · ${result.tested_model}。示例“太贵了，便宜点我就买”：${result.result.has_purchase_intent ? '有购买意向' : '未识别到购买意向'}。配置后每 20 分钟汇总一次`;
             showToast('DeepSeek 评论分析接口返回正常。', 'success');
           }
         } catch (error) { $('adminAnalysisStatus').textContent = `操作失败：${error.message}`; showToast(error.message, 'error'); }
@@ -578,7 +579,7 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
     $("welcomePage").hidden = true;
     $("workspacePage").hidden = true;
     $("adminPage").hidden = false;
-    document.title = "智播助手 · Admin 管理后台";
+    document.title = `${COMPANY_NAME} · Admin 管理后台`;
 
     try {
       const session = await adminFetch("/api/admin/session");

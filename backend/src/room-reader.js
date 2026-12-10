@@ -1,6 +1,6 @@
 /** Runs inside the room page. No requests, credentials, private APIs or OCR. */
 export function installRoomReader() {
-  const readerVersion = 12
+  const readerVersion = 13
   if (window.__liveAssistantRoom?.version === readerVersion) return
   window.__liveAssistantRoom?.dispose?.()
   let sequence = 0, dirty = true
@@ -116,7 +116,8 @@ export function installRoomReader() {
     }
     if (!user || !text || text.length > 300 || user.length > 32) return null
     const id = row.getAttribute('data-message-id') || row.getAttribute('data-msg-id') || ''
-    return { user, text, ...(id ? { id } : {}) }
+    const user_id = profileId(userNode?.closest('a[href]') || userNode?.querySelector('a[href]') || row.querySelector('a[href*="/user/"]'))
+    return { user, text, ...(id ? { id } : {}), ...(user_id ? { user_id } : {}) }
   }
   function remember(row, comment) {
     const fingerprint = `${comment.id || ''}|${comment.user}|${comment.text}`
@@ -217,9 +218,9 @@ export function installRoomReader() {
   window.__liveAssistantRoom = {
     version: readerVersion,
     dispose() { clearInterval(timer); observer.disconnect() },
-    snapshot(cursor = null) {
+    snapshot(cursor = null, expectedGeneration = null) {
       if (dirty) scan()
-      return { ...current, reply_target: replyTarget(), generation, sequence, events: cursor === null ? [] : history.filter(entry => entry.sequence > cursor), overflow: cursor !== null && history.length && cursor < history[0].sequence - 1 }
+      return { ...current, reply_target: replyTarget(), generation, sequence, events: cursor === null ? [] : history.filter(entry => entry.sequence > (expectedGeneration && expectedGeneration !== generation ? 0 : cursor)), overflow: cursor !== null && history.length && cursor < history[0].sequence - 1 }
     },
     markReplyComment(comment) {
       scan()

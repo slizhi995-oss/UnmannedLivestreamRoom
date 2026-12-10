@@ -27,3 +27,44 @@ Windows 配置存放于 `%LOCALAPPDATA%\LiveSalesAssistant\config.json`，API Ke
 - `src/server.js`：HTTP、SSE、身份校验及生产前端文件服务。
 
 后端 `test/` 目录已移除并加入 Git 忽略规则。项目根目录的 `npm run check` 执行前端类型检查；`node scripts/verify-credentials.mjs` 验证真实平台密钥保存、跨进程恢复及加密完整性，管理页面验证使用真实平台加密适配器。`node scripts/verify-browser-login.mjs` 在可用桌面上验证真实浏览器窗口登录、无额外输入框、重复点击及登录持久化；`node scripts/verify-login-frames.mjs` 验证无桌面服务器的内嵌备用方式。其他页面验证命令见根目录 README。
+
+
+## 评论分析测试接口
+
+`POST /api/comment-analysis/analyze` 立即分析评论，复用每 20 分钟定时汇总的模型、提示词、分批校验和人数去重逻辑，无需等待定时任务。使用 Admin 中保存的评论分析专用 DeepSeek 密钥和模型；需要 `X-Assistant-Token`，不需要额外的 Admin 登录令牌。
+
+- 传入 `{"comments":[...]}`：分析指定的测试评论，无需连接直播间，也不要求开启自动分析。
+- 传入 `{}`：分析当前场次已经入库的**全部评论**，包括已经完成定时汇总的历史时段。不会只分析当前待处理的 20 分钟。
+- 测试结果直接返回，不写入直播汇总、不改变当前计时或自动分析开关。每次只运行一个手动测试，请等待上一次完成。
+
+指定评论时，`comments` 为 1～1000 个对象，请求体仍受 512 KiB 限制。每条对象的字段：
+
+| 字段 | 要求 |
+| --- | --- |
+| `text` | 必填，非空字符串，最多 300 字符；不会静默截断 |
+| `user_id` | 可选，观众账号，最多 128 字符；优先用于人数去重 |
+| `user` | 可选，观众昵称，最多 32 字符；缺少账号时用于去重。`user` 与 `user_id` 至少提供一项 |
+| `id` | 可选，唯一评论编号，最多 128 字符；省略时按输入位置生成 `comment-1`、`comment-2` 等。生成后也不能与其他编号重复 |
+
+从项目根目录调用示例（启动链接中的 `token` 参数即商家令牌；实际端口以启动日志为准）：
+
+```bash
+export ASSISTANT_TOKEN='替换为启动链接中的 token 值'
+curl -sS 'http://127.0.0.1:8765/api/comment-analysis/analyze' \
+  -H 'Content-Type: application/json' \
+  -H "X-Assistant-Token: ${ASSISTANT_TOKEN}" \
+  --data-binary @backend/examples/comment-analysis.json
+```
+
+分析当前场次全部评论：
+
+```bash
+curl -sS 'http://127.0.0.1:8765/api/comment-analysis/analyze' \
+  -H 'Content-Type: application/json' \
+  -H "X-Assistant-Token: ${ASSISTANT_TOKEN}" \
+  --data-binary '{}'
+```
+
+成功响应包含 `ok`、`source`（`provided` 或 `session`）、`session_id`、`model`、`comment_count`、`viewer_count`、`purchase_viewers`、`summary` 和 `comments`。`comments` 按输入顺序返回原编号、正文及观众标识，并为每条附加布尔值 `has_purchase_intent`，方便逐条对比预期判断。传入测试评论时 `session_id` 为 `null`。`summary` 示例：“本次共分析 4 条评论，涉及 3 位观众，其中 2 位观众表达了购买意向。同一观众重复发言只计 1 人。”实际判断以模型返回为准。
+
+模型仅接收评论的 `id` 和 `text`，昵称及账号用于本机去重。缺少令牌返回 HTTP 403，请求过大返回 413，输入不合法、尚无已采集场次、未配置模型、模型分析失败或已有手动测试进行时返回 400，并带有 `{"ok":false,"error":"具体原因"}`。任何批次失败都不会返回看似完整的部分统计；客户端断开连接时取消这次手动测试。

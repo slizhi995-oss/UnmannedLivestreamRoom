@@ -1,3 +1,4 @@
+import { COMPANY_NAME } from './lib/brand'
 import { browserAudioClientId } from './components/browser-audio-player'
 import { createAdminController } from './admin-controller'
 import { createKnowledgeController } from './knowledge-controller'
@@ -45,6 +46,10 @@ export function initializeConsole() {
   let broadcastTogglePending = false;
   let broadcastIntervalDirty = false;
   let liveScriptPending = false;
+  let liveScriptUnapplied = false;
+  let liveScriptEditRevision = 0;
+  let liveScriptInvalidateQueued = false;
+  let liveScriptInvalidateQueue = Promise.resolve();
   let wasRunning = false;
   let liveFullscreen = false;
   let enteredDocFullscreen = false;
@@ -72,7 +77,7 @@ export function initializeConsole() {
     $("welcomePage").hidden = true;
     $("adminPage").hidden = true;
     $("workspacePage").hidden = false;
-    document.title = "智播助手 · 网页控制台";
+    document.title = `${COMPANY_NAME} · 网页控制台`;
     const heading = document.querySelector(".tab-panel.active h1");
     if (heading) { heading.setAttribute("tabindex", "-1"); heading.focus({ preventScroll: true }); }
     return true;
@@ -82,7 +87,7 @@ export function initializeConsole() {
     $("adminPage").hidden = true;
     $("workspacePage").hidden = true;
     $("welcomePage").hidden = false;
-    document.title = "智播助手 · 欢迎";
+    document.title = `${COMPANY_NAME} · 欢迎`;
   }
 
   function renderSidebarAccount(account = {}) {
@@ -285,6 +290,11 @@ export function initializeConsole() {
       buttonEl.disabled = true;
     }
     try {
+      // Route new playback to the page where the user starts or previews it.
+      // Idle tabs and ordinary navigation must not steal an ongoing broadcast.
+      const playsAudio = ["/api/start", "/api/broadcast/play", "/api/try-speech", "/api/test-tablet-audio", "/api/voice/try"].includes(path)
+        || (path === "/api/runtime-settings" && body.comment_replies_enabled === true);
+      if (playsAudio) await apiPost("/api/audio/claim", { client: browserAudioClientId }, null, signal);
       const res = await fetch(path, {
         method: "POST",
         headers: {
@@ -590,6 +600,41 @@ export function initializeConsole() {
     }
   }
 
+  function isLiveScriptApplied() {
+    return Boolean(
+      serverState?.runtime?.running &&
+      serverState?.runtime?.broadcast_script_applied &&
+      !liveScriptUnapplied &&
+      $("inpLiveScript")?.value.trim()
+    );
+  }
+
+  function invalidateLiveScript({ syncServer = true } = {}) {
+    liveScriptEditRevision++;
+    liveScriptUnapplied = true;
+    const broadcastSwitch = $("chkBroadcastPlayback");
+    if (broadcastSwitch && !broadcastTogglePending) {
+      broadcastSwitch.checked = false;
+    }
+    if ($("liveScriptStatus") && !liveScriptPending) {
+      $("liveScriptStatus").textContent = $("inpLiveScript")?.value.trim()
+        ? "话术有未应用的修改，请点击“应用话术”后再开启播报。"
+        : "请根据当前知识库生成并应用话术，再开启播报。";
+    }
+    const rt = serverState?.runtime;
+    if (syncServer && rt?.running && (rt.broadcast_script_applied || !rt.broadcast_manual_paused) && !liveScriptInvalidateQueued) {
+      liveScriptInvalidateQueued = true;
+      liveScriptInvalidateQueue = liveScriptInvalidateQueue.then(async () => {
+        liveScriptInvalidateQueued = false;
+        if (!serverState?.runtime?.running || !liveScriptUnapplied) return;
+        try {
+          const res = await apiPost("/api/broadcast/invalidate-script", {});
+          renderRuntimeState(res.state);
+        } catch (_) {}
+      });
+    }
+  }
+
   function knowledgeSelectionChanged() {
     const ids = [...selectedKnowledgeDocIds];
     const key = JSON.stringify([...ids].sort());
@@ -600,6 +645,7 @@ export function initializeConsole() {
     scriptResultReady = false;
     $("inpProdPoints").value = "";
     updateSegmentPreview();
+    if (serverState?.runtime?.running) invalidateLiveScript({ syncServer: false });
     setDirty(true);
     syncKnowledgeDocSelection();
     setScriptGenerationStatus(ids.length ? "知识库已切换，请点击“AI 生成话术”；评论将检索当前勾选文档。" : "尚未选择知识库，商品评论回复已暂停，请勾选文档。" );
@@ -699,13 +745,25 @@ export function initializeConsole() {
     }
     if (rt.running && !wasRunning) switchWorkspaceStage("live");
     else if (!rt.running && !rt.starting && wasRunning) switchWorkspaceStage("prepare");
+    if (!rt.running) liveScriptUnapplied = false;
     wasRunning = !!rt.running;
     $("workspaceRunBadge").textContent = rt.running ? "助理运行中" : rt.starting ? "正在准备…" : "助理未运行";
     $("workspaceRunBadge").className = `badge ${rt.running ? "badge-success" : "badge-neutral"}`;
     $("btnApplyLiveScript").disabled = !!(liveScriptPending || rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending || voiceSelectionPending);
     if (!liveScriptPending) {
+      const hasScript = Boolean($("inpLiveScript").value.trim());
       const scriptDirty = $("inpLiveScript").value.trim() !== (state.product.points || "").trim();
-      $("liveScriptStatus").textContent = scriptDirty ? "话术有未应用的修改，点击应用后保存。" : !state.product.points?.trim() ? "请根据当前知识库生成并应用话术，再开启播报。" : rt.broadcast_script_pending ? "话术已保存，等待下一轮播报时使用。" : rt.running ? "话术已保存，当前运行使用已应用的话术。" : "话术已保存，下次开始运行时使用。";
+      $("liveScriptStatus").textContent = !hasScript
+        ? "请根据当前知识库生成并应用话术，再开启播报。"
+        : (scriptDirty || liveScriptUnapplied)
+          ? "话术有未应用的修改，请点击“应用话术”后再开启播报。"
+          : rt.running && !rt.broadcast_script_applied
+            ? "当前话术尚未应用，请先点击“应用话术”，再开启播放播报。"
+            : rt.broadcast_script_pending
+              ? "话术已保存，等待下一轮播报时使用。"
+              : rt.running
+                ? (rt.broadcast_manual_paused ? "话术已保存并已应用，点击“播放播报”即可出声。" : "话术已保存，当前运行使用已应用的话术。")
+                : "话术已保存，下次开始运行时使用。";
     }
     const scriptGenBusy = !!(rt.starting || rt.jobs > 0 || rt.selecting || scriptGenerating || knowledgeSelectionPending || voiceSelectionPending);
     $("btnStart").disabled = busy;
@@ -714,6 +772,7 @@ export function initializeConsole() {
     for (const id of ["selHostPersona", "inpHostPersonaPrompt", "btnSavePersona"]) $(id).disabled = busy;
     $("btnGenerateScript").disabled = scriptGenBusy;
     if ($("btnLiveGenerateScript")) $("btnLiveGenerateScript").disabled = scriptGenBusy;
+    for (const id of SCRIPT_COUNT_IDS) if ($(id)) $(id).disabled = scriptGenBusy;
 
     const room = state.room || {};
     window.dispatchEvent(new CustomEvent('assistant-room-state', { detail: state }));
@@ -726,8 +785,9 @@ export function initializeConsole() {
     const canControlBroadcast = !!(rt.running && rt.broadcast_enabled);
     const broadcastSwitch = $("chkBroadcastPlayback");
     broadcastSwitch.disabled = !canControlBroadcast || broadcastTogglePending;
-    if (!broadcastTogglePending) broadcastSwitch.checked = canControlBroadcast && !rt.broadcast_manual_paused;
-    $("broadcastPlaybackLabel").textContent = rt.comment_priority && rt.broadcast_manual_paused ? "播放播报（答评后从头）" : "播放播报";
+    const scriptApplied = !!(rt.broadcast_script_applied && !liveScriptUnapplied);
+    if (!broadcastTogglePending) broadcastSwitch.checked = canControlBroadcast && scriptApplied && !rt.broadcast_manual_paused;
+    $("broadcastPlaybackLabel").textContent = rt.comment_priority && rt.broadcast_manual_paused && scriptApplied ? "播放播报（答评后从头）" : "播放播报";
     const settingsBusy = !!(rt.starting || rt.jobs > 0 || rt.selecting || runtimeSettingsPending);
     for (const id of ["chkCommentReplies", "inpBroadcastInterval", "btnApplyBroadcastInterval"]) $(id).disabled = settingsBusy;
     if (!runtimeSettingsPending) $("chkCommentReplies").checked = Boolean(s.comment_replies_enabled);
@@ -1210,7 +1270,18 @@ export function initializeConsole() {
     }
   }
 
-  async function generateScriptAction() {
+  const SCRIPT_COUNT_IDS = ["inpScriptCount", "liveInpScriptCount"];
+
+  function syncScriptCount(value) {
+    const normalized = ["1", "2", "3", "4", "5"].includes(String(value)) ? String(value) : "3";
+    for (const id of SCRIPT_COUNT_IDS) {
+      const el = $(id);
+      if (el && el.value !== normalized) el.value = normalized;
+    }
+    return Number(normalized);
+  }
+
+  async function generateScriptAction(sourceCountEl = null) {
     if (scriptGenerating) throw new Error("话术正在生成，请稍候。");
     await ensureKnowledgeSelection();
     const selectionRevision = knowledgeSelectionRevision;
@@ -1222,7 +1293,8 @@ export function initializeConsole() {
     }
     if (docIds.length !== 1) throw new Error("请重新选择一份当前商品文档，避免混入其他商品。");
     const sourceName = serverState?.knowledge?.documents?.find(doc => doc.id === docIds[0])?.filename || "当前商品文档";
-    const payload = collectPayload({ knowledge_doc_ids: docIds, script_count: Number($("inpScriptCount")?.value || 3) });
+    const scriptCount = syncScriptCount((sourceCountEl || $("inpScriptCount") || $("liveInpScriptCount"))?.value || 3);
+    const payload = collectPayload({ knowledge_doc_ids: docIds, script_count: scriptCount });
     validatePersona(payload.settings);
     const modelReady = serverState ? !!(serverState.ai_connected ?? (serverState.settings?.base_url && serverState.settings?.model)) : false;
     if (!modelReady) {
@@ -1233,6 +1305,7 @@ export function initializeConsole() {
     const draftSnapshot = $("inpProdPoints").value;
     const buttons = [$("btnGenerateScript"), $("btnLiveGenerateScript")].filter(Boolean);
     scriptGenerating = true;
+    if (serverState?.runtime?.running) invalidateLiveScript();
     // SSE must not hydrate over the working form while this draft is generated.
     setDirty(true);
     for (const button of buttons) {
@@ -1250,6 +1323,7 @@ export function initializeConsole() {
       $("inpProdPoints").value = res.script;
       scriptResultReady = true;
       updateSegmentPreview();
+      if (serverState?.runtime?.running) invalidateLiveScript();
       setDirty(true);
       setScriptGenerationStatus(
         `已根据所选文档「${sourceName}」生成 ${res.script_count || 1} 组、${res.segments.length} 段话术，已填入下方播报稿。可编辑、试听，保存后用于直播播报。`,
@@ -1423,7 +1497,7 @@ export function initializeConsole() {
 
     // Track dirty edits across workspace inputs
     qsa("#workspacePage input, #workspacePage textarea, #workspacePage select").forEach((el) => {
-      if (["selWorkspaceVoice", "liveSelWorkspaceVoice", "selCloneVoice", "liveSelCloneVoice", "inpLogSearch", "chkAutoScroll", "inpAudioFileUpload", "liveInpAudioFileUpload", "inpPresetVoiceSearch", "liveInpPresetVoiceSearch", "chkCommentReplies", "chkBroadcastPlayback", "inpBroadcastInterval"].includes(el.id) || ["script_knowledge_doc", "live_script_knowledge_doc"].includes(el.name)) {
+      if (["inpScriptCount", "liveInpScriptCount", "selWorkspaceVoice", "liveSelWorkspaceVoice", "selCloneVoice", "liveSelCloneVoice", "inpLogSearch", "chkAutoScroll", "inpAudioFileUpload", "liveInpAudioFileUpload", "inpPresetVoiceSearch", "liveInpPresetVoiceSearch", "chkCommentReplies", "chkBroadcastPlayback", "inpBroadcastInterval"].includes(el.id) || ["script_knowledge_doc", "live_script_knowledge_doc"].includes(el.name)) {
         return;
       }
       const ev = el.type === "checkbox" || el.type === "radio" || el.tagName === "SELECT" ? "change" : "input";
@@ -1432,38 +1506,52 @@ export function initializeConsole() {
       });
     });
 
-    $("inpProdPoints").addEventListener("input", updateSegmentPreview);
+    $("inpProdPoints").addEventListener("input", () => {
+      updateSegmentPreview();
+      if (serverState?.runtime?.running) invalidateLiveScript();
+    });
     $("inpLiveScript").addEventListener("input", () => {
       $("inpProdPoints").value = $("inpLiveScript").value;
       updateSegmentPreview();
-      $("liveScriptStatus").textContent = "话术有未应用的修改，点击应用后保存。";
+      invalidateLiveScript();
     });
     $("btnApplyLiveScript").addEventListener("click", async () => {
       if (liveScriptPending) return;
       const points = $("inpLiveScript").value;
+      const editRevisionAtClick = liveScriptEditRevision;
       liveScriptPending = true;
       $("liveScriptStatus").textContent = "正在保存话术…";
       if (serverState) renderRuntimeState(serverState);
       try {
+        await liveScriptInvalidateQueue;
         await ensureKnowledgeSelection();
         const res = await apiPost("/api/broadcast/script", { points, knowledge_doc_ids: [...selectedKnowledgeDocIds] });
         // Keep newer typing and all unrelated drafts. Clear dirty only if every
         // submitted form value matches the returned saved configuration.
-        if ($("inpLiveScript").value === points) {
+        if ($("inpLiveScript").value === points && liveScriptEditRevision === editRevisionAtClick) {
+          liveScriptUnapplied = false;
           $("inpProdPoints").value = res.state.product.points;
           updateSegmentPreview();
+          renderRuntimeState(res.state);
+        } else {
+          renderRuntimeState(res.state);
+          invalidateLiveScript({ syncServer: true });
         }
-        renderRuntimeState(res.state);
         const current = collectPayload();
         const saved = res.state;
         const matches = Object.entries(current.product).every(([key, value]) => value === saved.product[key])
           && Object.entries(current.settings).every(([key, value]) => String(value) === String(saved.settings[key]));
-        if (matches) setDirty(false);
+        if (matches && !liveScriptUnapplied) setDirty(false);
         if ($("liveScriptGenerationStatus")) {
           $("liveScriptGenerationStatus").hidden = true;
           $("liveScriptGenerationStatus").textContent = "";
         }
-        showToast(res.state.runtime.running ? "话术已保存，将从下一轮播报开始使用。" : "话术已保存。", "success");
+        showToast(
+          res.state.runtime.running
+            ? (res.state.runtime.broadcast_manual_paused ? "话术已保存并已应用，现在可以开启“播放播报”。" : "话术已保存，将从下一轮播报开始使用。")
+            : "话术已保存。",
+          "success"
+        );
       } catch (error) {
         $("liveScriptStatus").textContent = `应用失败：${error.message}，编辑内容已保留。`;
         showToast(error.message, "error");
@@ -1513,8 +1601,13 @@ export function initializeConsole() {
         showToast("主播人设已保存。", "success");
       } catch (error) { showToast(error.message, "error"); }
     });
-    $("btnGenerateScript").addEventListener("click", () => generateScriptAction().catch((e) => showToast(e.message, "error")));
-    $("btnLiveGenerateScript")?.addEventListener("click", () => generateScriptAction().catch((e) => showToast(e.message, "error")));
+    for (const id of SCRIPT_COUNT_IDS) {
+      $(id)?.addEventListener("change", (e) => {
+        syncScriptCount(e.target.value);
+      });
+    }
+    $("btnGenerateScript").addEventListener("click", () => generateScriptAction($("inpScriptCount")).catch((e) => showToast(e.message, "error")));
+    $("btnLiveGenerateScript")?.addEventListener("click", () => generateScriptAction($("liveInpScriptCount")).catch((e) => showToast(e.message, "error")));
     $("btnSaveProduct").addEventListener("click", () => saveConfigAction($("btnSaveProduct")).catch((e) => showToast(e.message, "error")));
 
     $("btnStart").addEventListener("click", async () => {
@@ -1528,10 +1621,11 @@ export function initializeConsole() {
         payload.settings.comment_replies_enabled = false;
         payload.broadcast_paused = true;
         const res = await apiPost("/api/start", payload, $("btnStart"));
+        liveScriptUnapplied = false;
         renderRuntimeState(res.state);
         hydrateForm(res.state);
         switchWorkspaceStage("live");
-        showToast("已进入直播间，语音播报与评论语音回复默认关闭，可按需手动开启。", "success");
+        showToast("已进入直播间，请先点击“应用话术”后再开启播放播报；评论语音回复可按需开启。", "success");
       } catch (err) {
         showToast(err.message, "error", 6000);
       }
@@ -1550,14 +1644,25 @@ export function initializeConsole() {
 
     $("chkBroadcastPlayback").addEventListener("change", async () => {
       const el = $("chkBroadcastPlayback");
+      if (el.checked && !isLiveScriptApplied()) {
+        el.checked = false;
+        const msg = !$("inpLiveScript").value.trim()
+          ? "请先生成或填写直播话术，并点击“应用话术”后再开启播放播报。"
+          : "请先点击“应用话术”后再开启播放播报。";
+        $("liveScriptStatus").textContent = msg;
+        showToast(msg, "error");
+        return;
+      }
       const action = el.checked ? "play" : "pause";
       broadcastTogglePending = true;
       if (serverState) renderRuntimeState(serverState);
       try {
+        await liveScriptInvalidateQueue;
         const res = await apiPost(`/api/broadcast/${action}`, {});
         renderRuntimeState(res.state);
         showToast(action === "pause" ? "本轮播报已取消，再次开启将从头开始。" : res.state.runtime.comment_priority ? "评论回复完成后，将从头播报话术。" : "已开始从头播报话术。", "info");
       } catch (error) {
+        el.checked = false;
         showToast(error.message, "error");
       } finally {
         broadcastTogglePending = false;
@@ -1780,7 +1885,7 @@ export function initializeConsole() {
   }
 
   async function init() {
-    document.title = "智播助手 · 欢迎";
+    document.title = `${COMPANY_NAME} · 欢迎`;
     wireEvents();
     window.addEventListener("hashchange", () => {
       if (isAdminRoute()) admin.open();

@@ -1,3 +1,5 @@
+import { CompanyBrand } from "@/components/company-brand"
+import { Tabs } from "radix-ui"
 import { BrowserAudioPlayer } from "@/components/browser-audio-player"
 import { CommentAnalysisPanel } from "@/components/comment-analysis-panel"
 import { Button } from "@/components/ui/button"
@@ -19,19 +21,10 @@ export default function App() { return (<>
 
   <WelcomeHero />
   <div className={"app-shell"} id={"workspacePage"} hidden={true}>
-    
+
     <aside className={"sidebar"}>
-      <div className={"brand"}>
-        <div className={"brand-mark"} aria-hidden={"true"}>
-          <svg viewBox={"0 0 24 24"} fill={"none"} stroke={"currentColor"} strokeWidth={"2"}>
-            <path d={"M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"}></path>
-            <path d={"M19 10v2a7 7 0 0 1-14 0v-2"}></path>
-            <line x1={"12"} y1={"19"} x2={"12"} y2={"22"}></line>
-          </svg>
-        </div>
-        <div className={"brand-text"}>
-          <div className={"brand-title"}>{"智播助手"}</div>
-        </div>
+      <div className="brand">
+        <CompanyBrand variant="product" />
       </div>
 
       <nav className={"nav-menu"} aria-label={"主导航"}>
@@ -74,14 +67,14 @@ export default function App() { return (<>
       </div>
     </aside>
 
-    
+
     <main className={"main-content"}>
       <div className="workspace-mobile-account">
         <span id="mobileAccountNickname">未登录</span>
         <Button className="btn btn-ghost btn-sm" id="btnMobileDouyinLogout" type="button" hidden={true}>退出登录</Button>
       </div>
       <div id="workspaceLoginMount" />
-      
+
       <section className={"tab-panel active"} id={"tab-overview"} data-stage="prepare">
         <div className={"overview-flip-scene"}>
           <div className={"overview-flip-card"} id={"overviewFlipCard"}>
@@ -115,8 +108,17 @@ export default function App() { return (<>
               <div className="live-workspace-grid">
                 <LiveRoomPreview />
 
+                <Tabs.Root defaultValue="script" asChild>
                 <Card className="card live-script-card" id="liveScriptPanel">
-                  <div className="live-script-section">
+                  <Tabs.List className="live-workspace-tabs" aria-label="工作台内容">
+                    <Tabs.Trigger value="script" id="liveScriptTab" aria-controls="liveScriptContent" asChild>
+                      <Button type="button" className="live-workspace-tab">直播话术</Button>
+                    </Tabs.Trigger>
+                    <Tabs.Trigger value="comments" id="liveCommentsTab" aria-controls="audienceComments" asChild>
+                      <Button type="button" className="live-workspace-tab">观众评论</Button>
+                    </Tabs.Trigger>
+                  </Tabs.List>
+                  <Tabs.Content value="script" forceMount className="live-script-section" id="liveScriptContent" aria-labelledby="liveScriptTab">
                     <div className="card-header">
                       <div className="live-card-title-group">
                         <h2>直播话术</h2>
@@ -145,6 +147,10 @@ export default function App() { return (<>
                       </div>
                       <p className="hint-line" id="liveScriptKnowledgeSelection" role="status">当前未选择商品文档；每次只使用一份文档。</p>
                       <div className="btn-row live-knowledge-actions">
+                        <Label htmlFor="liveInpScriptCount">{"生成话术数量"}</Label>
+                        <select id="liveInpScriptCount" defaultValue="3" aria-label="生成话术数量">
+                          {[1, 2, 3, 4, 5].map(count => <option key={count} value={count}>{count} 组不同话术</option>)}
+                        </select>
                         <Button className="btn btn-primary-soft btn-sm" id="btnLiveGenerateScript" type="button">{"AI 生成话术"}</Button>
                       </div>
                     </div>
@@ -156,7 +162,7 @@ export default function App() { return (<>
                       <Button className="btn btn-primary" id="btnApplyLiveScript" type="button">应用话术</Button>
                       <Button className="btn btn-ghost" id="btnToggleLiveVoice" type="button" aria-expanded={false} aria-controls="liveVoicePanel">音色设置与克隆</Button>
                     </div>
-                    <p className="hint-line" id="liveScriptStatus" role="status" aria-live="polite">与“音色与话术”的播报稿同步编辑，点击应用后保存。</p>
+                    <p className="hint-line" id="liveScriptStatus" role="status" aria-live="polite">请先点击“应用话术”，应用后点击“播放播报”才会有声音。</p>
                     <VoiceSettingsPanel scope="live" />
                     <div className={"form-group"} id="broadcastIntervalSettings">
                       <Label htmlFor={"inpBroadcastInterval"}>{"整轮播完后间隔（秒）"}</Label>
@@ -166,11 +172,9 @@ export default function App() { return (<>
                       </div>
                       <p className={"hint-line"} id={"broadcastIntervalHint"}>{"可填写 0～3600 秒；0 表示连续循环。应用后立即生效并自动保存，当前话术不会重播。"}</p>
                     </div>
-                  </div>
+                  </Tabs.Content>
 
-                  <div className="divider live-comments-divider"></div>
-
-                  <div className={"live-comments-section"} id={"audienceComments"}>
+                  <Tabs.Content value="comments" forceMount className="live-comments-section" id="audienceComments" aria-labelledby="liveCommentsTab">
                     <div className={"card-header"}>
                       <h2>{"可解析观众评论"}</h2>
                       <Badge className={"badge badge-neutral"} id={"ovOcrCountBadge"}>{"0 条"}</Badge>
@@ -191,15 +195,16 @@ export default function App() { return (<>
                     </div>
                     </div>
                     <CommentAnalysisPanel />
-                  </div>
+                  </Tabs.Content>
                 </Card>
+                </Tabs.Root>
               </div>
             </section>
           </div>
         </div>
       </section>
 
-      
+
       <section className={"tab-panel"} id={"tab-product"}>
         <div className={"page-head"}>
           <div>
@@ -260,10 +265,10 @@ export default function App() { return (<>
         </div>
       </section>
 
-      
 
 
-      
+
+
 
 
       <section className={"tab-panel"} id={"tab-logs"}>
@@ -317,6 +322,6 @@ export default function App() { return (<>
   <RoomView target="login" />
   <div className={"toast-stack"} id={"toastStack"} aria-live={"polite"}></div>
 
-  
+
 
 </>) }

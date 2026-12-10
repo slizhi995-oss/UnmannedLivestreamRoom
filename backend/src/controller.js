@@ -56,7 +56,7 @@ export class AssistantController extends EventEmitter {
       const comments = info.comments.flatMap(c => parseComments([`${c.user}：${c.text}`], names))
       this.ocr = { status: info.message, text: info.comments.map(c => `${c.user}：${c.text}`).join('\n'), comments }
       if (this.analysis && !this.closing) {
-        if (info.connected) this.analysis.resumed()
+        if (info.connected) this.analysis.resumed(info.url, info.account?.user_id || '')
         else if (['error', 'disconnected', 'login_required', 'verification', 'session_conflict'].includes(info.status)) this.analysis.markGap('直播间连接中断或登录不可用，中断期间的评论可能未采集到。')
       }
       this.notify()
@@ -110,7 +110,6 @@ export class AssistantController extends EventEmitter {
     this.analysis = await new CommentAnalysis(dataDir(), {
       config: () => ({ enabled: this.settings.comment_analysis_enabled, key: this.analysisKey, model: this.settings.analysis_model }),
       changed: () => { if (!this.closing) this.notify() },
-      shouldDefer: () => !!this.engine.answering,
     }).initialize()
     if (hotkey) this.hotkey = this.bridge.watchHotkey(() => this.stop(), e => this.record('error', `F8 全局停止监听失败：${e.message}`))
     this.record('log', '就绪。登录抖音并连接房间后自动读取评论；' + (process.platform === 'win32' ? 'F8 可全局停止。' : '可点击页面“停止”结束运行。'))
@@ -143,7 +142,8 @@ export class AssistantController extends EventEmitter {
       runtime: { ...this.runtime, running: this.engine.running, starting: this.starting, jobs: this.jobs, selecting: this.selecting, logging_out: !!this.loggingOut,
         broadcast_enabled: !!this.engine.broadcastEnabled, broadcast_paused: !!this.engine.broadcastControl?.paused,
         broadcast_manual_paused: !!this.engine.manualPaused, comment_priority: !!this.engine.commentPriority,
-        broadcast_script_pending: !!(this.engine.running && this.engine.broadcastEnabled && this.engine.broadcastPoints !== this.engine.activeBroadcastPoints),
+        broadcast_script_applied: !!(this.engine.running && this.engine.broadcastScriptApplied),
+        broadcast_script_pending: !!(this.engine.running && this.engine.broadcastEnabled && this.engine.broadcastScriptApplied && !this.engine.manualPaused && this.engine.broadcastPoints !== this.engine.activeBroadcastPoints),
         pending_comments: this.engine.pendingComments || 0,
         region_text: this.room.state().message,
         target_text: this.room.account?.logged_in ? `抖音账号：${this.room.account.nickname}` : '请先登录抖音账号', segment_count: broadcastSegments(this.product).length },
@@ -324,9 +324,10 @@ export class AssistantController extends EventEmitter {
     this.voice.sample_info = detail; this.notify()
     return { sample: info, detail }
   }
-  async action(path, body = {}) {
+  async action(path, body = {}, options = {}) {
     if (this.loggingOut && !['/api/douyin/logout', '/api/stop'].includes(path)) throw new Error('正在退出登录，请稍候。')
     const stateResult = result => ({ ...result, state: this.state() })
+    if (path === '/api/comment-analysis/analyze') return this.analysis.analyzeAll(body, options)
     if (path === '/api/comment-analysis/list') return this.analysis.list(body)
     if (path === '/api/comment-analysis/toggle') {
       if (typeof body.enabled !== 'boolean') throw new Error('评论分析开关无效。')
@@ -341,14 +342,9 @@ export class AssistantController extends EventEmitter {
       const room = this.room.state()
       if (!room.connected) throw new Error('请先连接直播间。')
       this.analysis.ensureSession(room.url, room.account?.user_id || '', true)
+      this.analysis.schedule()
       return stateResult()
     }
-    if (path === '/api/comment-analysis/correct') { this.analysis.correct(String(body.id || ''), body); return stateResult() }
-    if (path === '/api/comment-analysis/viewed') { this.analysis.markViewed(String(body.id || '')); return stateResult() }
-    if (path === '/api/comment-analysis/viewed-all') { return stateResult({ updated: this.analysis.markAllViewed(body.session_id ? String(body.session_id) : undefined) }) }
-    if (path === '/api/comment-analysis/retry') { this.analysis.retry(String(body.id || '')); return stateResult() }
-    if (path === '/api/comment-analysis/retry-failed') { return stateResult({ retried: this.analysis.retryFailed(body.session_id ? String(body.session_id) : undefined) }) }
-    if (path === '/api/comment-analysis/ack-alert') { this.analysis.acknowledgeAlert(String(body.tag || ''), body.session_id ? String(body.session_id) : undefined); return stateResult() }
     if (path === '/api/knowledge/upload') {
       const document = await this.job(signal => this.knowledge.upload(body, signal))
       this.record('log', `知识库文档已就绪：${document.filename}（${document.chunks} 个片段）`)
@@ -415,7 +411,7 @@ export class AssistantController extends EventEmitter {
         signal.throwIfAborted()
         await this.save(parsed)
         signal.throwIfAborted()
-        active = await this.engine.start(structuredClone(parsed.product), structuredClone(parsed.settings), parsed.key, parsed.voiceKey, signal, { broadcastPaused: Boolean(body.broadcast_paused) })
+        active = await this.engine.start(structuredClone(parsed.product), structuredClone(parsed.settings), parsed.key, parsed.voiceKey, signal, { broadcastPaused: true, broadcastScriptApplied: false })
         this.runtime.status_text = '运行中 · ' + [active.speech && (this.engine.manualPaused ? '播报已关闭' : '循环播报'), active.comments && (!parsed.settings.comment_replies_enabled ? '评论仅监测' : parsed.settings.reply_audio ? '评论优先语音回复' : active.live ? '发文字' : '回复预览')].filter(Boolean).join(' + ')
       } finally { this.starting = false; this.notify() }
       return stateResult({ active })
@@ -444,6 +440,11 @@ export class AssistantController extends EventEmitter {
         this.runtime.status_text = '运行中 · ' + [this.engine.broadcastEnabled && '循环播报', this.engine.commentsMonitoring && (parsed.settings.comment_replies_enabled ? '评论优先语音回复' : '评论仅监测')].filter(Boolean).join(' + ')
       }
       this.notify(); return stateResult()
+    }
+    if (path === '/api/broadcast/invalidate-script') {
+      await this.engine.invalidateBroadcastScript()
+      this.notify()
+      return stateResult()
     }
     if (path === '/api/broadcast/pause' || path === '/api/broadcast/play') {
       await this.engine.pauseBroadcast(path === '/api/broadcast/pause')
@@ -667,6 +668,7 @@ export class AssistantController extends EventEmitter {
         } finally { if (this.analysisTestController === controller) this.analysisTestController = null }
       }
       const protectedKey = await this.bridge.protect(key)
+      if (key && !this.analysisKey) this.settings.comment_analysis_enabled = true
       this.analysisKey = key
       this.settings.analysis_api_key_protected = protectedKey
       this.settings.analysis_model = model

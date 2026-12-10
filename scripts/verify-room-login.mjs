@@ -83,6 +83,7 @@ try {
   assert.equal(room.state().status, 'ready')
   await page.locator('#btnStart').click()
   await page.waitForFunction(() => document.querySelector('#liveRoomPreview img')?.naturalWidth > 0)
+  await page.locator('#liveCommentsTab').click()
   await page.locator('#screenParsedComments').getByText('恢复后的观众：', { exact: true }).waitFor()
   assert.equal(await livePage.evaluate(() => window.submissions), 0)
   assert.deepEqual(errors, [])

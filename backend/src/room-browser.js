@@ -42,6 +42,7 @@ export class RoomBrowser extends EventEmitter {
     this.headless = headless
     this.info = { connected: false, status: 'disconnected', message: '粘贴房间链接后点击“连接直播间”，系统自动读取评论。', chat_found: false, input_found: false, send_found: false, url: '', comments: [], login_pending: false, login_error: '' }
     this.readGeneration = null; this.readSequence = null
+    this.analysisGeneration = null; this.analysisSequence = null
     this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '请先登录抖音。' }
     this.observedAccounts = new WeakMap()
   }
@@ -231,13 +232,8 @@ export class RoomBrowser extends EventEmitter {
     for (const page of pages) {
       if (page === this.accountPage && page !== this.page && this.page && !this.page.isClosed() && this.info.status === 'login_required') continue
       if (!this.contextFactory && !['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(new URL(page.url()).hostname)) continue
-      let snapshot = await abortable(page.evaluate(() => window.__liveAssistantRoom?.snapshot() || null), signal)
-      if (!snapshot) {
-        // A restored/existing document may predate addInitScript. Install the
-        // passive reader in that document instead of returning an empty result.
-        await abortable(page.evaluate(installRoomReader), signal)
-        snapshot = await abortable(page.evaluate(() => window.__liveAssistantRoom?.snapshot() || null), signal)
-      }
+      await abortable(page.evaluate(installRoomReader), signal)
+      const snapshot = await abortable(page.evaluate(() => window.__liveAssistantRoom?.snapshot() || null), signal)
       if (context !== this.context || page.isClosed()) return this.state()
       this.acceptPageSnapshot(page, snapshot)
       if (page === this.page && snapshot) this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, input_found: snapshot.input_found })
@@ -266,7 +262,6 @@ export class RoomBrowser extends EventEmitter {
       await this.closeOtherLivePages(page, signal)
       page.setDefaultTimeout(5000)
       this.readGeneration = null; this.readSequence = null
-      this.resetAnalysisReading()
       const navigate = target => abortable(page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
       await navigate(url)
       signal?.throwIfAborted()
@@ -316,16 +311,33 @@ export class RoomBrowser extends EventEmitter {
     if (!['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(url.hostname)) throw new Error('当前页面不支持内置查看，请重新连接。')
     return page
   }
-  async viewFrame(target) {
+  async viewFrame(target, viewport) {
     const page = this.viewPage(target)
-    // One capture per page, shared by concurrent viewers. Never cache after close.
+    if (viewport && (target !== 'room' || ![viewport.width, viewport.height].every(value => Number.isInteger(value) && value >= 320 && value <= 4096))) {
+      throw new Error('无效的直播画面尺寸。')
+    }
+    // Share matching captures. Serialize resizes and captures of the same page
+    // so simultaneous displays cannot capture each other's viewport dimensions.
     this.frames ||= new WeakMap()
     const cached = this.frames.get(page)
-    if (cached && Date.now() - cached.at < 400) return cached.frame
-    // Preserve animations and input styles on the interactive login page.
-    const frame = page.screenshot({ type: 'jpeg', quality: 75, timeout: 5000, animations: 'allow', caret: 'initial' })
-    this.frames.set(page, { at: Date.now(), frame })
-    try { return await frame } catch (error) { this.frames.delete(page); throw error }
+    const key = viewport ? `${viewport.width}x${viewport.height}` : 'current'
+    if (cached && cached.key === key && Date.now() - cached.at < 400) return cached.frame
+    const entry = { key, at: Date.now(), frame: null }
+    const frame = (async () => {
+      if (cached) await cached.frame.catch(() => {})
+      if (viewport) {
+        const current = page.viewportSize()
+        if (current?.width !== viewport.width || current?.height !== viewport.height) await page.setViewportSize(viewport)
+      }
+      // Preserve animations and input styles on the interactive login page.
+      return page.screenshot({ type: 'jpeg', quality: 75, timeout: 5000, animations: 'allow', caret: 'initial' })
+    })()
+    entry.frame = frame
+    this.frames.set(page, entry)
+    try { return await frame } catch (error) {
+      if (this.frames.get(page) === entry) this.frames.delete(page)
+      throw error
+    }
   }
   async viewInput(body, signal) {
     signal?.throwIfAborted()
@@ -363,7 +375,8 @@ export class RoomBrowser extends EventEmitter {
   async snapshot(signal, cursor = null) {
     signal?.throwIfAborted(); this.validatePage()
     const page = this.page
-    const snapshot = await abortable(page.evaluate(cursor => window.__liveAssistantRoom?.snapshot(cursor) || null, cursor), signal)
+    await abortable(page.evaluate(installRoomReader), signal)
+    const snapshot = await abortable(page.evaluate(cursor => window.__liveAssistantRoom?.snapshot(typeof cursor === 'object' && cursor ? cursor.sequence : cursor, cursor?.generation) || null, cursor), signal)
     signal?.throwIfAborted()
     if (page !== this.page || page.isClosed()) throw new Error('抖音浏览器会话已关闭，请重新登录。')
     if (!snapshot) throw new Error('直播页面仍在加载，请稍后重新检测。')
@@ -371,19 +384,20 @@ export class RoomBrowser extends EventEmitter {
     return snapshot
   }
   async inspect(signal) {
-    let snapshot = await this.snapshot(signal, this.analysisSequence ?? 0)
-    if (this.analysisGeneration !== snapshot.generation && this.analysisSequence) snapshot = await this.snapshot(signal, 0)
+    // Analysis has its own cursor so voice replies cannot consume its comments.
+    const snapshot = await this.snapshot(signal, { sequence: this.analysisSequence ?? 0, generation: this.analysisGeneration })
+    const state = this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, chat_found: snapshot.chat_found, input_found: snapshot.input_found, send_found: snapshot.send_found, comments: snapshot.comments, url: this.page.url() })
     if (snapshot.status === 'ready') {
-      const first = this.analysisGeneration !== snapshot.generation || this.analysisSequence == null
-      const comments = snapshot.events || (first ? snapshot.comments : [])
+      const first = this.analysisGeneration !== snapshot.generation || this.analysisSequence === null
+      const comments = (snapshot.events || []).filter(c => first || c.sequence > this.analysisSequence)
+      const overflow = !first && !!snapshot.overflow
       this.analysisGeneration = snapshot.generation; this.analysisSequence = snapshot.sequence
-      this.emit('comments', { url: this.page.url(), account: this.account.user_id || '', generation: snapshot.generation,
-        at: Date.now(), comments, overflow: !first && !!snapshot.overflow })
+      if (comments.length || overflow) this.emit('comments', { url: this.page.url(), account: this.account.user_id || '', generation: snapshot.generation, comments, overflow })
     }
-    return this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, chat_found: snapshot.chat_found, input_found: snapshot.input_found, send_found: snapshot.send_found, comments: snapshot.comments, url: this.page.url() })
+    return state
   }
-  resetReading() { this.readGeneration = null; this.readSequence = null }
   resetAnalysisReading() { this.analysisGeneration = null; this.analysisSequence = null }
+  resetReading() { this.readGeneration = null; this.readSequence = null }
   async read(signal) {
     const snapshot = await this.snapshot(signal, this.readSequence)
     this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, chat_found: snapshot.chat_found, input_found: snapshot.input_found, send_found: snapshot.send_found, comments: snapshot.comments })
@@ -523,7 +537,7 @@ export class RoomBrowser extends EventEmitter {
     // Cookies, localStorage, IndexedDB and service workers belong to the
     // server-side persistent browser, not the console visitor's browser.
     await rm(join(dataDir(), 'room-browser-profile'), { recursive: true, force: true })
-    this.resetReading(); this.resetAnalysisReading(); this.boundKey = ''
+    this.resetReading(); this.boundKey = ''
     this.account.message = '已退出抖音登录，请重新登录账号。'
     return this.update({ url: '', send_found: false, login_pending: false, login_error: '', message: '已退出登录，抖音会话已清除。' })
   }
