@@ -122,7 +122,7 @@ export function installRoomReader() {
     const fingerprint = `${comment.id || ''}|${comment.user}|${comment.text}`
     if (seenNodes.get(row) === fingerprint) return
     seenNodes.set(row, fingerprint)
-    history.push({ ...comment, sequence: ++sequence })
+    history.push({ ...comment, sequence: ++sequence, at: Date.now() })
     if (history.length > 1000) history.shift()
   }
   function scan() {

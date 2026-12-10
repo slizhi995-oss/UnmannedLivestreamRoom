@@ -1,3 +1,5 @@
+import { ANALYSIS_SENTIMENTS, ANALYSIS_INTENTS, ANALYSIS_MODEL_PRESETS } from '../../shared/comment-analysis.mjs'
+
 export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitAdmin }) {
   let adminToken = sessionStorage.getItem("live-admin-token") || "";
   let adminState = null;
@@ -5,6 +7,7 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
   let adminKeyAction = "keep";
   let adminVoiceKeyAction = "keep";
   let initialized = false;
+  let analysisKeyAction = 'keep';
 
   const $ = (id) => document.getElementById(id);
   const qsa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -207,6 +210,12 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
 
   function renderAdminState(data) {
     adminState = data;
+    const analysis = data.comment_analysis || {};
+    $('adminAnalysisModel').value = analysis.model || 'deepseek-flash';
+    renderAnalysisModelChips();
+    if ($('adminAnalysisReuseKey')) $('adminAnalysisReuseKey').hidden = !analysis.deepseek_has_key;
+    updateAnalysisKeyBadge();
+    $('adminAnalysisStatus').textContent = analysis.has_api_key ? `DeepSeek 评论分析配置已保存（${analysis.model}），可在工作台独立开启。` : '请填写 DeepSeek 评论分析 API Key，保存后在工作台开启分析。';
     $("adminUserBadge").textContent = `管理员：${data.username || "admin"}`;
     const pill = $("adminConnPill");
     if (data.ai_connected) {
@@ -253,6 +262,34 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
     updateVoiceKeyBadge(v);
   }
 
+  function renderAnalysisModelChips() {
+    const wrap = $('adminAnalysisModelChips');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const current = $('adminAnalysisModel').value.trim();
+    const label = document.createElement('span');
+    label.className = 'hint-inline';
+    label.textContent = '常用模型：';
+    wrap.appendChild(label);
+    for (const modelName of ANALYSIS_MODEL_PRESETS) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip-btn${current === modelName ? ' active' : ''}`;
+      chip.textContent = modelName;
+      chip.addEventListener('click', () => {
+        $('adminAnalysisModel').value = modelName;
+        renderAnalysisModelChips();
+      });
+      wrap.appendChild(chip);
+    }
+  }
+
+  function updateAnalysisKeyBadge() {
+    const badge = $('adminAnalysisKeyBadge'), saved = adminState?.comment_analysis;
+    badge.className = analysisKeyAction === 'clear' ? 'badge badge-warning' : analysisKeyAction === 'set' ? 'badge badge-info' : saved?.has_api_key ? 'badge badge-success' : 'badge badge-neutral';
+    badge.textContent = analysisKeyAction === 'clear' ? '保存后清除' : analysisKeyAction === 'set' ? '新密钥待保存' : saved?.has_api_key ? `已加密保存 (${saved.api_key_hint})` : '未设置密钥';
+  }
+
   function updateVoiceKeyBadge(voiceInfo) {
     const v = voiceInfo || adminState?.voice || {};
     const badge = $("adminVoiceKeyStatusBadge");
@@ -290,6 +327,36 @@ export function createAdminController({ TOKEN, showToast, onStateUpdate, onExitA
   function wireAdminEvents() {
     if (initialized) return;
     initialized = true;
+    $('adminAnalysisModel').addEventListener('input', () => renderAnalysisModelChips());
+    $('adminAnalysisKey').addEventListener('input', () => { analysisKeyAction = $('adminAnalysisKey').value.trim() ? 'set' : 'keep'; updateAnalysisKeyBadge(); });
+    $('adminAnalysisClearKey').addEventListener('click', () => { $('adminAnalysisKey').value = ''; analysisKeyAction = 'clear'; updateAnalysisKeyBadge(); });
+    $('adminAnalysisReuseKey')?.addEventListener('click', async () => {
+      try {
+        const result = await adminFetch('/api/admin/comment-analysis/save', {
+          method: 'POST',
+          body: JSON.stringify({ model: $('adminAnalysisModel').value.trim(), use_deepseek_key: true }),
+        }, $('adminAnalysisReuseKey'));
+        analysisKeyAction = 'keep'; $('adminAnalysisKey').value = ''; renderAdminState(result.admin_state);
+        if (result.state) onStateUpdate?.(result.state);
+        showToast('已复用 DeepSeek 主模型密钥并保存评论分析配置。', 'success');
+      } catch (error) { $('adminAnalysisStatus').textContent = `操作失败：${error.message}`; showToast(error.message, 'error'); }
+    });
+    for (const [id, action] of [['adminAnalysisSave', 'save'], ['adminAnalysisTest', 'test']]) {
+      $(id).addEventListener('click', async () => {
+        const model = $('adminAnalysisModel').value.trim(), key = $('adminAnalysisKey').value.trim();
+        try {
+          const result = await adminFetch(`/api/admin/comment-analysis/${action}`, { method: 'POST', body: JSON.stringify({ model, api_key: key, api_key_action: analysisKeyAction }) }, $(id));
+          if (action === 'save') {
+            analysisKeyAction = 'keep'; $('adminAnalysisKey').value = ''; renderAdminState(result.admin_state);
+            if (result.state) onStateUpdate?.(result.state);
+            showToast('DeepSeek 评论分析配置已独立保存。', 'success');
+          } else {
+            $('adminAnalysisStatus').textContent = `连接成功 · ${result.tested_model}。示例“太贵了，便宜点我就买”：${ANALYSIS_SENTIMENTS[result.result.sentiment]} / ${ANALYSIS_INTENTS[result.result.purchase_intent]}。依据：${result.result.reason}`;
+            showToast('DeepSeek 评论分析接口返回正常。', 'success');
+          }
+        } catch (error) { $('adminAnalysisStatus').textContent = `操作失败：${error.message}`; showToast(error.message, 'error'); }
+      });
+    }
 
     $("adminLoginForm").addEventListener("submit", async (e) => {
       e.preventDefault();

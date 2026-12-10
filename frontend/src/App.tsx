@@ -1,4 +1,5 @@
 import { BrowserAudioPlayer } from "@/components/browser-audio-player"
+import { CommentAnalysisPanel } from "@/components/comment-analysis-panel"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -174,12 +175,22 @@ export default function App() { return (<>
                       <h2>{"可解析观众评论"}</h2>
                       <Badge className={"badge badge-neutral"} id={"ovOcrCountBadge"}>{"0 条"}</Badge>
                     </div>
+                    <div className="btn-row analysis-view-tabs" role="group" aria-label="评论视图">
+                      <Button type="button" className="btn btn-primary-soft btn-sm" id="analysisShowRaw" aria-pressed="true">实时评论</Button>
+                      <Button type="button" className="btn btn-ghost btn-sm" id="analysisShowResults" aria-pressed="false">
+                        <span>评论分析</span>
+                        <span className="analysis-tab-badge" id="analysisTabBadge" hidden />
+                      </Button>
+                    </div>
+                    <div id="rawCommentsView">
                     <SwitchField id={"chkCommentReplies"} label={"评论语音回复"} defaultChecked={false} />
                     <p className="hint-line" id="commentReplyStatus" role="status" aria-live="polite">语音回复已关闭，继续读取评论。</p>
                     <div className={"status-banner"} id={"screenOcrStatus"}>{"等待登录抖音并连接房间。"}</div>
                     <div className={"parsed-comments-box tall"} id={"screenParsedComments"}>
                       <div className={"empty-state"}>{"连接房间后自动展示评论。"}</div>
                     </div>
+                    </div>
+                    <CommentAnalysisPanel />
                   </div>
                 </Card>
               </div>

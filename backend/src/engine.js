@@ -46,6 +46,7 @@ export class LiveEngine {
     this.broadcastControl.paused = this.manualPaused
     this.commentPriority = false
     this.pendingComments = 0
+    this.answering = false
     this.tasks = []
     if (settings.reply_audio) this.emit('log', '评论仅用语音回复；新评论优先暂停话术，积压达到 3 条时持续优先答评，处理完后自动继续播报。')
     if (speech) this.tasks.push(this.broadcast(product, settings, broadcastSpeaker, signal))
@@ -232,7 +233,7 @@ export class LiveEngine {
         while (pending.length && Date.now() - pending[0].at > 30000) pending.shift()
         await updatePriority()
         if (!this.commentRepliesEnabled || !collectingReady || sendingPaused || (live && !this.room.state().input_found) || !pending.length || Date.now() < nextReply) { await wait(100, signal); continue }
-        answering = true
+        answering = true; this.answering = true
         const replyController = new AbortController()
         this.commentReplyController = replyController
         const replySignal = AbortSignal.any([signal, replyController.signal])
@@ -312,7 +313,7 @@ export class LiveEngine {
         } catch (error) {
           if (signal.aborted || !replyController.signal.aborted) throw error
         } finally {
-          answering = false; this.commentReplyController = null
+          answering = false; this.answering = false; this.commentReplyController = null
           await updatePriority()
           if (!this.commentRepliesEnabled && !signal.aborted) this.emit('comment_state', '语音回复已关闭 · 继续采集评论')
         }
@@ -330,7 +331,7 @@ export class LiveEngine {
     } catch (e) {
       if (!runSignal.aborted) { this.emit('error', `评论监测停止：${e.message}`); this.emit('comment_state', `评论异常 · ${e.message}`) }
     } finally {
-      stopped.abort(); pending.length = 0; answering = false
+      stopped.abort(); pending.length = 0; answering = false; this.answering = false
       this.clearPendingReplies = null
       await updatePriority().catch(() => {})
       if (runSignal.aborted) this.emit('comment_state', '已停止')

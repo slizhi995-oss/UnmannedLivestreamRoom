@@ -64,7 +64,7 @@ export class AssistantController extends EventEmitter {
     room.on('comments', batch => {
       if (!this.analysis || this.closing) return
       const names = [this.settings.own_names, this.room.account?.nickname || ''].filter(Boolean).join('\n')
-      const comments = batch.comments.filter(c => parseComments([`${c.user}：${c.text}`], names).length)
+      const comments = batch.comments.filter(c => parseComments([`${String(c.user || '').replace(/\r?\n/g, ' ')}：${String(c.text || '').replace(/\r?\n/g, ' ')}`], names).length)
       this.analysis.ingest({ ...batch, comments })
     })
     room.on('account-changed', () => { if (this.engine.running) { this.stop(); this.record('log', '检测到抖音账号切换，本轮运行已停止。核对账号后重新开始。') } })
@@ -110,6 +110,7 @@ export class AssistantController extends EventEmitter {
     this.analysis = await new CommentAnalysis(dataDir(), {
       config: () => ({ enabled: this.settings.comment_analysis_enabled, key: this.analysisKey, model: this.settings.analysis_model }),
       changed: () => { if (!this.closing) this.notify() },
+      shouldDefer: () => !!this.engine.answering,
     }).initialize()
     if (hotkey) this.hotkey = this.bridge.watchHotkey(() => this.stop(), e => this.record('error', `F8 全局停止监听失败：${e.message}`))
     this.record('log', '就绪。登录抖音并连接房间后自动读取评论；' + (process.platform === 'win32' ? 'F8 可全局停止。' : '可点击页面“停止”结束运行。'))
@@ -184,7 +185,7 @@ export class AssistantController extends EventEmitter {
       api_key_hint: keyHint(this.key),
       providers,
       comment_analysis: { base_url: DEEPSEEK_ANALYSIS_BASE, model: this.settings.analysis_model, enabled: !!this.settings.comment_analysis_enabled,
-        has_api_key: !!this.analysisKey, api_key_hint: keyHint(this.analysisKey) },
+        has_api_key: !!this.analysisKey, api_key_hint: keyHint(this.analysisKey), deepseek_has_key: !!(this.providerKeys?.deepseek) },
       voice: {
         voice_api_base: this.settings.voice_api_base || '',
         voice_model: this.settings.voice_model || MODELS[0],
@@ -304,9 +305,9 @@ export class AssistantController extends EventEmitter {
     this.closing = true
     this.analysisTestController?.abort()
     this.stop(); this.hotkey?.kill()
-    await this.analysis?.close()
     await Promise.allSettled([this.engine.completion, this.jobPromise, this.selectionPromise, this.roomInputPromise, this.saveQueue].filter(Boolean))
     await this.room.close()
+    await this.analysis?.close()
   }
   client(settings, voiceKey) { return new CosyVoiceClient(settings.voice_api_base, settings.voice_model, voiceKey || process.env.DASHSCOPE_API_KEY || '') }
   async acceptProfile(profile, select = true) {
@@ -333,7 +334,7 @@ export class AssistantController extends EventEmitter {
       this.settings.comment_analysis_enabled = body.enabled
       await this.save({ settings: this.settings })
       this.analysis.configure()
-      if (body.enabled && this.room.state().connected) await this.room.inspect()
+      if (body.enabled && this.room.state().connected) { this.room.resetAnalysisReading?.(); await this.room.inspect() }
       return stateResult()
     }
     if (path === '/api/comment-analysis/new-session') {
@@ -344,7 +345,10 @@ export class AssistantController extends EventEmitter {
     }
     if (path === '/api/comment-analysis/correct') { this.analysis.correct(String(body.id || ''), body); return stateResult() }
     if (path === '/api/comment-analysis/viewed') { this.analysis.markViewed(String(body.id || '')); return stateResult() }
+    if (path === '/api/comment-analysis/viewed-all') { return stateResult({ updated: this.analysis.markAllViewed(body.session_id ? String(body.session_id) : undefined) }) }
     if (path === '/api/comment-analysis/retry') { this.analysis.retry(String(body.id || '')); return stateResult() }
+    if (path === '/api/comment-analysis/retry-failed') { return stateResult({ retried: this.analysis.retryFailed(body.session_id ? String(body.session_id) : undefined) }) }
+    if (path === '/api/comment-analysis/ack-alert') { this.analysis.acknowledgeAlert(String(body.tag || ''), body.session_id ? String(body.session_id) : undefined); return stateResult() }
     if (path === '/api/knowledge/upload') {
       const document = await this.job(signal => this.knowledge.upload(body, signal))
       this.record('log', `知识库文档已就绪：${document.filename}（${document.chunks} 个片段）`)
@@ -642,8 +646,15 @@ export class AssistantController extends EventEmitter {
     if (['/api/admin/comment-analysis/save', '/api/admin/comment-analysis/test'].includes(path)) {
       const action = body.api_key_action || 'keep'
       if (!['keep', 'set', 'clear'].includes(action)) throw new Error('评论分析密钥操作无效。')
-      const key = action === 'clear' ? '' : action === 'set' ? String(body.api_key || '').trim() : this.analysisKey
-      if (action === 'set' && (!key || key.length > 4096)) throw new Error('请填写有效的 DeepSeek API Key。')
+      let key
+      if (body.use_deepseek_key) {
+        const deepseekKey = this.providerKeys?.deepseek || ''
+        if (!deepseekKey) throw new Error('请先在上方配置并保存 DeepSeek 主模型的 API Key。')
+        key = deepseekKey
+      } else {
+        key = action === 'clear' ? '' : action === 'set' ? String(body.api_key || '').trim() : this.analysisKey
+        if (action === 'set' && (!key || key.length > 4096)) throw new Error('请填写有效的 DeepSeek API Key。')
+      }
       const model = String(body.model ?? this.settings.analysis_model ?? DEFAULT_ANALYSIS_MODEL).trim()
       if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(model)) throw new Error('请填写有效的 DeepSeek 模型名称。')
       if (path.endsWith('/test')) {

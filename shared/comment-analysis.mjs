@@ -6,9 +6,22 @@ export const ANALYSIS_TAGS = {
   discount: '优惠诉求', price_objection: '价格异议', quality: '质量问题', shipping: '物流问题',
   aftersales: '售后问题', authenticity: '真实性质疑', service: '服务不满',
 }
+export const POSITIVE_TAGS = ['product_praise', 'price_praise', 'host_praise', 'repeat_purchase']
+export const OPPORTUNITY_TAGS = ['wants_buy', 'link', 'price', 'specification', 'stock', 'discount']
 export const NEGATIVE_TAGS = ['price_objection', 'quality', 'shipping', 'aftersales', 'authenticity', 'service']
+export const ANALYSIS_TAG_GROUPS = [
+  { id: 'positive', label: '正面信号', tags: POSITIVE_TAGS },
+  { id: 'opportunity', label: '购买机会', tags: OPPORTUNITY_TAGS },
+  { id: 'negative', label: '负面问题', tags: NEGATIVE_TAGS },
+]
 export const DEFAULT_ANALYSIS_MODEL = 'deepseek-flash'
+export const ANALYSIS_MODEL_PRESETS = ['deepseek-flash', 'deepseek-chat']
 export const DEEPSEEK_ANALYSIS_BASE = 'https://api.deepseek.com'
+export const ALERT_WINDOW_MS = 300000
+export const ALERT_MIN_COUNT = 5
+export const ALERT_MIN_NICKNAMES = 3
+export const ALERT_MIN_RATIO = 0.05
+export const ALERT_COOLDOWN_MS = 300000
 
 export function validateAnalysisResult(value) {
   if (!value || !Object.hasOwn(ANALYSIS_SENTIMENTS, value.sentiment) || !Object.hasOwn(ANALYSIS_INTENTS, value.purchase_intent)

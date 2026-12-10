@@ -266,6 +266,7 @@ export class RoomBrowser extends EventEmitter {
       await this.closeOtherLivePages(page, signal)
       page.setDefaultTimeout(5000)
       this.readGeneration = null; this.readSequence = null
+      this.resetAnalysisReading()
       const navigate = target => abortable(page.goto(target, { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
       await navigate(url)
       signal?.throwIfAborted()
@@ -382,6 +383,7 @@ export class RoomBrowser extends EventEmitter {
     return this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, chat_found: snapshot.chat_found, input_found: snapshot.input_found, send_found: snapshot.send_found, comments: snapshot.comments, url: this.page.url() })
   }
   resetReading() { this.readGeneration = null; this.readSequence = null }
+  resetAnalysisReading() { this.analysisGeneration = null; this.analysisSequence = null }
   async read(signal) {
     const snapshot = await this.snapshot(signal, this.readSequence)
     this.update({ connected: snapshot.status === 'ready' && snapshot.chat_found, status: snapshot.status, message: snapshot.message, chat_found: snapshot.chat_found, input_found: snapshot.input_found, send_found: snapshot.send_found, comments: snapshot.comments })
@@ -521,7 +523,7 @@ export class RoomBrowser extends EventEmitter {
     // Cookies, localStorage, IndexedDB and service workers belong to the
     // server-side persistent browser, not the console visitor's browser.
     await rm(join(dataDir(), 'room-browser-profile'), { recursive: true, force: true })
-    this.resetReading(); this.boundKey = ''
+    this.resetReading(); this.resetAnalysisReading(); this.boundKey = ''
     this.account.message = '已退出抖音登录，请重新登录账号。'
     return this.update({ url: '', send_found: false, login_pending: false, login_error: '', message: '已退出登录，抖音会话已清除。' })
   }

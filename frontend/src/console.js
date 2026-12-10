@@ -1,6 +1,7 @@
 import { browserAudioClientId } from './components/browser-audio-player'
 import { createAdminController } from './admin-controller'
 import { createKnowledgeController } from './knowledge-controller'
+import { createCommentAnalysisController } from './comment-analysis-controller'
 import { COSYVOICE_PRESET_CATEGORIES, COSYVOICE_PRESET_VOICES, findPresetVoice } from '../../shared/cosyvoice-voices.mjs'
 import { HOST_PERSONAS, validatePersona } from '../../shared/host-personas.mjs'
 
@@ -58,6 +59,7 @@ export function initializeConsole() {
   const $ = (id) => document.getElementById(id);
   const qsa = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const knowledgeController = createKnowledgeController({ apiPost, renderRuntimeState, encodeBufferToBase64 });
+  const commentAnalysisController = createCommentAnalysisController({ apiPost, showToast, onStateUpdate: renderRuntimeState });
 
   const isAdminRoute = () =>
     location.pathname === "/admin" || location.pathname === "/admin/" || location.hash === "#admin";
@@ -737,6 +739,7 @@ export function initializeConsole() {
     const ocr = state.ocr || {};
     $("screenOcrStatus").textContent = ocr.status || "";
     renderParsedComments(ocr.comments || []);
+    commentAnalysisController.update(state);
 
     // Counts
     const pairs = [
@@ -1309,6 +1312,7 @@ export function initializeConsole() {
   }
 
   function wireEvents() {
+    commentAnalysisController.wire();
     switchWorkspaceStage($("tab-overview")?.dataset.stage || "prepare");
     knowledgeController.wire();
     const checkDouyinAccount = async () => {

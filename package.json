@@ -27,7 +27,8 @@
     "test:knowledge-ui": "node scripts/verify-knowledge-ui.mjs",
     "test:knowledge-selection": "node scripts/verify-knowledge-selection.mjs",
     "test:speech-tags": "node scripts/verify-speech-tags.mjs",
-    "test:persona": "node scripts/verify-persona.mjs"
+    "test:persona": "node scripts/verify-persona.mjs",
+    "test:comment-analysis": "node scripts/verify-comment-analysis.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.1",
