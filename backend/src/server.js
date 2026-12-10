@@ -68,7 +68,9 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
       }
       if (req.method === 'GET' && url.pathname === '/api/room/view/frame') {
         if (!authorized) return json(res, 403, { ok: false, error: '未授权的访问请求。' })
-        const frame = await controller.room.viewFrame(url.searchParams.get('target') || 'room')
+        const viewport = url.searchParams.has('width') || url.searchParams.has('height')
+          ? { width: Number(url.searchParams.get('width')), height: Number(url.searchParams.get('height')) } : undefined
+        const frame = await controller.room.viewFrame(url.searchParams.get('target') || 'room', viewport)
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
         return res.end(frame)
       }
@@ -141,6 +143,15 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
         if (url.pathname.startsWith('/api/admin/')) {
           if (!readAdminSession(req)) return json(res, 401, { ok: false, error: '请先登录 Admin 管理后台。' })
           return json(res, 200, { ok: true, ...await controller.adminAction(url.pathname, body) })
+        }
+        if (url.pathname === '/api/comment-analysis/analyze') {
+          const requestController = new AbortController()
+          const cancel = () => { if (!res.writableFinished) requestController.abort() }
+          res.once('close', cancel)
+          try {
+            const result = await controller.action(url.pathname, body, { signal: requestController.signal })
+            return json(res, 200, { ok: true, ...result })
+          } finally { res.off('close', cancel) }
         }
         return json(res, 200, { ok: true, ...await controller.action(url.pathname, body) })
       }

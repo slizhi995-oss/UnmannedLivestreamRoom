@@ -104,6 +104,28 @@ export function AdminPortal() {
             <div className="admin-provider-grid" id="adminProviderGrid" />
           </Card>
 
+          <Card className="card" id="adminCommentAnalysisConfig">
+            <div className="card-header"><div><h2>评论分析专用模型 · DeepSeek</h2><p className="hint-line">每 20 分钟汇总一次观众购买意向，独立于直播问答和话术模型。仅将评论正文和内部编号发送至 DeepSeek 分析。</p></div><Badge className="badge badge-neutral" id="adminAnalysisKeyBadge">未设置密钥</Badge></div>
+            <div className="form-grid-2">
+              <div className="form-group"><Label htmlFor="adminAnalysisBase">API 基础地址</Label><Input id="adminAnalysisBase" value="https://api.deepseek.com" readOnly /></div>
+              <div className="form-group">
+                <Label htmlFor="adminAnalysisModel">分析模型名称</Label>
+                <Input id="adminAnalysisModel" defaultValue="deepseek-flash" maxLength={128} placeholder="填写 DeepSeek 模型 ID" />
+                <div className="preset-row admin-model-chips" id="adminAnalysisModelChips" />
+              </div>
+            </div>
+            <div className="form-group">
+              <Label htmlFor="adminAnalysisKey">DeepSeek API Key（在服务端本机加密保存）</Label>
+              <div className="input-with-action">
+                <Input type="password" id="adminAnalysisKey" autoComplete="off" placeholder="输入评论分析专用 API Key；留空保留已保存密钥" />
+                <Button type="button" className="btn btn-primary-soft btn-sm" id="adminAnalysisReuseKey" hidden>复用 DeepSeek 已存密钥</Button>
+                <Button type="button" className="btn btn-ghost btn-sm" id="adminAnalysisClearKey">清除密钥</Button>
+              </div>
+            </div>
+            <div className="status-banner" id="adminAnalysisStatus" role="status">首次保存密钥后自动开启汇总，可在开播工作台的“观众评论 → 评论分析”中暂停。</div>
+            <div className="btn-row"><Button type="button" className="btn btn-primary" id="adminAnalysisSave">保存评论分析配置</Button><Button type="button" className="btn btn-primary-soft" id="adminAnalysisTest">测试评论分析连接</Button></div>
+          </Card>
+
           <div className="grid-12">
             <Card className="card col-6">
               <div className="card-header">

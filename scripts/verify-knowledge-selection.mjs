@@ -55,7 +55,7 @@ try {
   const page = await browser.newPage()
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(app.url)
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('.nav-item[data-tab="product"]').click()
   // This fixture returns one fixed script per product; avoid requesting duplicate groups.
   await page.locator('#inpScriptCount').selectOption('1')
@@ -85,7 +85,7 @@ try {
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /荧光笔|29元/)
   await page.locator('#btnSaveProduct').click()
   await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
-  await page.reload(); await page.locator('#btnWelcomeLogin').click()
+  await page.reload(); await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('.nav-item[data-tab="product"]').click()
   await page.locator('#inpScriptCount').selectOption('1')
   assert.equal(await pencilBox.isChecked(), true)

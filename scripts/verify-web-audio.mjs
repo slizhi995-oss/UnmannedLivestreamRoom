@@ -13,6 +13,11 @@ import { FakeRoom } from './fixtures/fake-room.mjs'
 const directory = await mkdtemp(join(tmpdir(), 'web-audio-'))
 process.env.LIVE_ASSISTANT_DATA = directory
 const controller = await new AssistantController(new WindowsBridge(), new FakeRoom()).initialize({ hotkey: false })
+const document = await controller.action('/api/knowledge/upload', {
+  filename: '网页播音测试.md', content_base64: Buffer.from('测试商品售价5元。').toString('base64'),
+})
+controller.settings.knowledge_doc_ids = [document.document.id]
+controller.product.points = '欢迎来到直播间，这是网页播音测试话术。'
 const app = await createAssistantServer({ controller, port: 0 })
 const browser = await chromium.launch({ headless: true, channel: process.env.TEST_BROWSER_CHANNEL || 'chrome' })
 const errors = []
@@ -38,8 +43,9 @@ const open = async () => {
     }
   })
   await page.goto(app.url)
-  await page.locator('#btnEnableBrowserAudio').waitFor({ state: 'visible' })
-  await page.waitForFunction(() => !document.getElementById('btnEnableBrowserAudio').disabled)
+  await page.waitForFunction(() => document.getElementById('btnEnableBrowserAudio')?.disabled === false)
+  assert.equal(await page.locator('.browser-audio-control').isVisible(), false, '正常连接不显示声音选择或状态栏')
+  await page.locator('.nav-item[data-tab="product"]').click()
   return page
 }
 const playing = page => page.waitForFunction(() => window.__audioElements.some(audio => !audio.paused && audio.currentTime > .05))
@@ -47,7 +53,6 @@ const until = async predicate => { const deadline = Date.now() + 10000; while (!
 try {
   await assert.rejects(app.browserAudio.play(shortPath), /打开控制台/)
   const page = await open()
-  await page.locator('#btnEnableBrowserAudio').click()
   const owner = app.browserAudio.owner
   const settings = { ...controller.settings, speech_provider: 'cosyvoice', clone_voice_id: 'longanxuan_v3', voice_model: 'cosyvoice-v3-flash' }
   const speaker = new SpeechService(settings, controller.bridge, 'fixture-key')
@@ -78,8 +83,9 @@ try {
 
   // A second tab must not duplicate playback or acknowledge another tab's job.
   const other = await open()
-  await open() // Three tabs must leave room for audio downloads and acknowledgements.
+  const latest = await open() // Three tabs must leave room for audio downloads and acknowledgements.
   assert.equal(app.browserAudio.owner, owner)
+  assert.equal(await other.getByText('声音由另一个标签页播放', { exact: true }).count(), 0)
   const cancel = new AbortController()
   const cancelled = app.browserAudio.play(longPath, cancel.signal)
   const rejected = assert.rejects(cancelled, { name: 'AbortError' })
@@ -107,15 +113,34 @@ try {
   await other.locator('#btnEnableBrowserAudio').click()
   await blocked
   assert.equal(app.browserAudio.jobs.size, 0)
+  assert.equal(await other.locator('.browser-audio-control').isVisible(), false, '解锁后隐藏提示')
 
   const badPath = join(directory, 'corrupt.wav')
   await writeFile(badPath, 'invalid audio')
   await assert.rejects(app.browserAudio.play(badPath), /解码|播放/)
   assert.equal(app.browserAudio.jobs.size, 0)
+  // Use the actual preview button in a later tab; no separate sound button.
+  const originalAction = controller.action
+  let previewed = false
+  controller.action = async function (path, body) {
+    if (path !== '/api/try-speech') return originalAction.call(this, path, body)
+    await app.browserAudio.play(longPath)
+    previewed = true
+    return { state: this.state() }
+  }
+  const previousCount = await other.evaluate(() => window.__audioElements.length)
+  await latest.locator('#btnTrySpeech').click()
+  await playing(latest)
+  assert.notEqual(app.browserAudio.owner, standby, '当前试听页面自动成为播放器')
+  assert.equal(await other.evaluate(() => window.__audioElements.length), previousCount, '旧页面不重复出声')
+  assert.equal(await latest.locator('.browser-audio-control').isVisible(), false)
+  await until(() => previewed)
+  controller.action = originalAction
+  assert.equal(app.browserAudio.jobs.size, 0)
   const forbidden = await fetch(new URL('/api/audio/claim', app.url), { method: 'POST', headers: { ...headers, Origin: 'https://untrusted.example' }, body: '{}' })
   assert.equal(forbidden.status, 403)
   assert.deepEqual(errors, [])
-  console.log('PASS: Linux 实际 HTMLAudioElement 播放、完整语音缓存链路、暂停确认、答评不叠音、原位置继续、自然播完、停止取消、单标签页播放、断线停止、自动播放解锁、错误清理及接口鉴权。合成使用本地 WAV，不消耗 API 额度。')
+  console.log('PASS: Linux 实际 HTMLAudioElement 播放、完整语音缓存链路、暂停确认、答评不叠音、原位置继续、自然播完、停止取消、单标签页播放、当前页面自动试听、正常状态不显示声音栏、断线停止、自动播放解锁、错误清理及接口鉴权。合成使用本地 WAV，不消耗 API 额度。')
 } finally {
   await app.close(); await browser.close(); await rm(directory, { recursive: true, force: true })
 }

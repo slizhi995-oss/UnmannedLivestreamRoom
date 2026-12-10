@@ -10,7 +10,7 @@ export class LiveEngine {
   constructor(bridge, emit, { room = new RoomBrowser(), speakerFactory = (s, key) => new SpeechService(s, bridge, key), modelFactory = (s, key) => new ModelClient(s.base_url, s.model, key || process.env.LIVE_AI_API_KEY || '', s) } = {}) {
     Object.assign(this, { bridge, room, emit, speakerFactory, modelFactory, tasks: [], running: false })
   }
-  async start(product, settings, key, voiceKey, startSignal, { broadcastPaused = false } = {}) {
+  async start(product, settings, key, voiceKey, startSignal, { broadcastPaused = false, broadcastScriptApplied = false } = {}) {
     if (this.running) throw new Error('上一轮仍在停止，请稍候。')
     validateProduct(product); validateSettings(settings)
     // Voice replies take precedence over legacy text sending, including old configs.
@@ -40,12 +40,14 @@ export class LiveEngine {
     this.broadcastEnabled = speech
     this.broadcastPoints = product.points
     this.activeBroadcastPoints = ''
+    this.broadcastScriptApplied = Boolean(broadcastScriptApplied)
     this.broadcastControl = new PlaybackControl()
     this.broadcastAttempt = null
-    this.manualPaused = Boolean(broadcastPaused)
+    this.manualPaused = Boolean(broadcastPaused) || !this.broadcastScriptApplied
     this.broadcastControl.paused = this.manualPaused
     this.commentPriority = false
     this.pendingComments = 0
+    this.answering = false
     this.tasks = []
     if (settings.reply_audio) this.emit('log', '评论仅用语音回复；新评论优先暂停话术，积压达到 3 条时持续优先答评，处理完后自动继续播报。')
     if (speech) this.tasks.push(this.broadcast(product, settings, broadcastSpeaker, signal))
@@ -65,12 +67,22 @@ export class LiveEngine {
   stop() { this.stopController?.abort() }
   updateBroadcastScript(points) {
     this.broadcastPoints = points
+    if (this.running) this.broadcastScriptApplied = true
+  }
+  async invalidateBroadcastScript() {
+    this.broadcastScriptApplied = false
+    if (!this.running || !this.broadcastEnabled || this.stopController?.signal.aborted) return
+    if (!this.manualPaused || !this.broadcastControl.paused || this.broadcastAttempt) {
+      await this.pauseBroadcast(true)
+    }
+    this.emit('broadcast_state', '话术待应用 · 请先点击“应用话术”再开启播放播报')
   }
   async updateKnowledgeSelection(ids) {
     if (!this.running) return
     this.runSettings.knowledge_doc_ids = [...ids]
     this.commentReplyController?.abort()
     this.broadcastPoints = ''
+    this.broadcastScriptApplied = false
     if (this.broadcastEnabled) await this.pauseBroadcast(true)
     await this.clearPendingReplies?.(true)
   }
@@ -85,7 +97,10 @@ export class LiveEngine {
   }
   async pauseBroadcast(paused) {
     if (!this.running || !this.broadcastEnabled || this.stopController.signal.aborted) throw new Error('请先开始循环播报。')
-    if (!paused && !this.broadcastPoints?.trim()) throw new Error('知识库已切换，请先生成并应用新话术。')
+    if (!paused) {
+      if (!this.broadcastPoints?.trim()) throw new Error('知识库已切换，请先生成并应用新话术。')
+      if (!this.broadcastScriptApplied) throw new Error('请先点击“应用话术”后再开启播放播报。')
+    }
     this.manualPaused = paused
     if (paused) {
       // Discard this round (including its interval); the next Play starts afresh.
@@ -118,10 +133,10 @@ export class LiveEngine {
       const prepare = text => speaker.prepare ? speaker.prepare(text, signal) : { play: (signal, control) => speaker.speak(text, signal, control) }
       let playback = null
       this.activeBroadcastPoints = ''
-      if (this.manualPaused) this.emit('broadcast_state', '语音播报已关闭 · 打开播放开关开启')
+      if (this.manualPaused) this.emit('broadcast_state', this.broadcastScriptApplied ? '语音播报已关闭 · 打开播放开关开启' : '话术待应用 · 请先点击“应用话术”再开启播放播报')
       while (!signal.aborted) {
         await this.broadcastControl.waitUntilPlaying(signal)
-        if (this.manualPaused) continue
+        if (this.manualPaused || !this.broadcastScriptApplied) { await wait(50, signal); continue }
         // Swap only between complete rounds; comment collection and the current
         // player retain their existing lifetime. Reuse audio until the draft changes.
         if (!playback || this.broadcastPoints !== this.activeBroadcastPoints) {
@@ -132,7 +147,7 @@ export class LiveEngine {
           signal.throwIfAborted()
           this.activeBroadcastPoints = points
           // A second edit during synthesis supersedes this version before playback.
-          if (this.broadcastPoints !== points || this.manualPaused) continue
+          if (this.broadcastPoints !== points || this.manualPaused || !this.broadcastScriptApplied) continue
         }
         const controller = new AbortController()
         const playbackSignal = AbortSignal.any([signal, controller.signal])
@@ -232,7 +247,7 @@ export class LiveEngine {
         while (pending.length && Date.now() - pending[0].at > 30000) pending.shift()
         await updatePriority()
         if (!this.commentRepliesEnabled || !collectingReady || sendingPaused || (live && !this.room.state().input_found) || !pending.length || Date.now() < nextReply) { await wait(100, signal); continue }
-        answering = true
+        answering = true; this.answering = true
         const replyController = new AbortController()
         this.commentReplyController = replyController
         const replySignal = AbortSignal.any([signal, replyController.signal])
@@ -312,7 +327,7 @@ export class LiveEngine {
         } catch (error) {
           if (signal.aborted || !replyController.signal.aborted) throw error
         } finally {
-          answering = false; this.commentReplyController = null
+          answering = false; this.answering = false; this.commentReplyController = null
           await updatePriority()
           if (!this.commentRepliesEnabled && !signal.aborted) this.emit('comment_state', '语音回复已关闭 · 继续采集评论')
         }
@@ -330,7 +345,7 @@ export class LiveEngine {
     } catch (e) {
       if (!runSignal.aborted) { this.emit('error', `评论监测停止：${e.message}`); this.emit('comment_state', `评论异常 · ${e.message}`) }
     } finally {
-      stopped.abort(); pending.length = 0; answering = false
+      stopped.abort(); pending.length = 0; answering = false; this.answering = false
       this.clearPendingReplies = null
       await updatePriority().catch(() => {})
       if (runSignal.aborted) this.emit('comment_state', '已停止')

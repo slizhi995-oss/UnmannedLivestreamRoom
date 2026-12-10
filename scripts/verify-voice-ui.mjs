@@ -60,7 +60,7 @@ try {
   }
   const enter = async () => {
     await page.waitForFunction(() => document.getElementById('inpProdPoints').value)
-    await page.locator('#btnWelcomeLogin').click()
+    await page.locator('#workspacePage').waitFor({ state: 'visible' })
     await page.locator('.nav-item[data-tab="product"]').click()
   }
   await page.goto(app.url); await enter()

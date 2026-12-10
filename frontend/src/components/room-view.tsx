@@ -12,7 +12,8 @@ export function openRoomView(target: Target) {
 export function RoomView({ target }: { target: Target }) {
   const [open, setOpen] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
-  const { source, error, setError } = useRoomFrames(target, open)
+  const { source, error } = useRoomFrames(target, open)
+  const [inputError, setInputError] = useState('')
   const [text, setText] = useState('')
   const container = useRef<HTMLElement>(null)
   const picture = useRef<HTMLImageElement>(null)
@@ -42,6 +43,14 @@ export function RoomView({ target }: { target: Target }) {
       const runtime = detail.runtime || {}
       locked.current = !!(runtime.running || runtime.starting)
       setBusy(locked.current)
+      if (target === 'login' && embeddedLogin.current && detail.room?.login_pending && !detail.runtime?.logging_out) {
+        setOpen(true)
+      }
+      if (detail.runtime?.logging_out || detail.room?.login_available === false && !detail.room?.login_pending) {
+        setOpen(false)
+        setText('')
+        setInputError('')
+      }
       if (target === 'login' && (!embeddedLogin.current || (detail.room?.account?.logged_in && !['login_required', 'verification'].includes(detail.room?.status)))) {
         setOpen(false)
       }
@@ -63,15 +72,17 @@ export function RoomView({ target }: { target: Target }) {
   }, [open, host])
 
   const input = (body: Record<string, unknown>) => {
-    if (locked.current) { setError('运行中可查看画面；请先停止运行再手动操作页面。'); return }
+    if (locked.current) { setInputError('运行中可查看画面；请先停止运行再手动操作页面。'); return }
     queue.current = queue.current.then(async () => {
       if (locked.current) return
       const res = await fetch('/api/room/view/input', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': token() },
         body: JSON.stringify({ target, ...body }),
+        signal: AbortSignal.timeout(10000),
       })
       if (!res.ok) throw new Error((await res.json()).error || '页面操作失败')
-    }).catch(err => setError(err.message))
+      setInputError('')
+    }).catch(err => setInputError(err.name === 'TimeoutError' ? '页面操作超时，请取消登录后重试。' : err.message))
   }
   const position = (event: { clientX: number; clientY: number }) => {
     const rect = picture.current!.getBoundingClientRect()
@@ -117,6 +128,7 @@ export function RoomView({ target }: { target: Target }) {
         onPaste={event => { event.preventDefault(); input({ type: 'text', text: event.clipboardData.getData('text') }) }} />
     </div>
     {source && error && <p role="status" className="hint-line">{error}</p>}
+    {inputError && <p role="alert" className="hint-line">{inputError}</p>}
     <div className="room-view-input">
       <label htmlFor={`${target}PageText`}>页面文字输入（支持中文）</label>
       <div className="input-with-action">

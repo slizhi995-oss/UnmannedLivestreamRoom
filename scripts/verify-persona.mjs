@@ -49,7 +49,7 @@ try {
   await page.waitForFunction(() => document.getElementById('commentReplyStatus').textContent.includes('测试答评状态更新'))
   controller.record('log', '跳过未能依据资料回答的问题：测试评论')
   await page.waitForFunction(() => document.getElementById('commentReplyStatus').textContent.includes('测试评论'))
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('[data-tab="product"]').click()
   assert.deepEqual(await page.locator('#selHostPersona option').allTextContents(), ['通用带货主播', '服装穿搭顾问', '文具选笔顾问', '自定义人设'])
   assert.equal(await page.locator('#customPersonaFields').isVisible(), false)
@@ -71,7 +71,7 @@ try {
   assert.equal((await loadConfig()).settings.host_persona, 'clothing')
   await page.reload()
   await page.waitForFunction(() => document.getElementById('selHostPersona').value === 'clothing')
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('[data-tab="product"]').click()
   await page.locator(`input[name="script_knowledge_doc"][value="${document.id}"]`).check()
 
@@ -116,7 +116,7 @@ try {
     assert.ok(requests.at(-1).messages[0].content.includes(custom), 'live engine persona')
   } finally { clearTimeout(timer); controller.off('log', onLog); controller.stop(); await controller.engine.completion }
 
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('[data-tab="product"]').click()
   await mkdir('artifacts/persona', { recursive: true })
   await page.screenshot({ path: 'artifacts/persona/custom.png', animations: 'disabled' })

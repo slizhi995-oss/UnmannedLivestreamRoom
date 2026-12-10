@@ -39,7 +39,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1080 } })
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(app.url); await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value)
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('[data-tab="knowledge"]').click()
   await page.locator('#knowledgeFiles').setInputFiles({
     name: '星河随行杯说明.md',
@@ -58,7 +58,9 @@ try {
   await assertResultVisible(false)
   assert.equal(await page.locator('#inpProdName, #inpProdPrice, #inpProdBrand, #inpProdDescription').count(), 0)
   assert.equal(await page.locator('#inpScriptCount').inputValue(), '3')
+  assert.equal(await page.locator('#liveInpScriptCount').inputValue(), '3')
   await page.locator('#inpScriptCount').selectOption('1')
+  assert.equal(await page.locator('#liveInpScriptCount').inputValue(), '1')
   // Generating without selecting a knowledge doc shows guidance.
   await page.locator('#btnGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('勾选至少一份知识库文档'))
@@ -81,7 +83,7 @@ try {
   assert.equal(await page.locator('#workspacePage').getAttribute('data-dirty'), 'true')
   await page.locator('#btnSaveProduct').click(); await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
   await page.reload(); await page.waitForFunction(() => document.getElementById('inpProdPoints')?.value.includes('19元/个'))
-  await page.locator('#btnWelcomeLogin').click()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
   await page.locator('.nav-item[data-tab="product"]').click()
   await assertResultVisible(true)
   assert.match(await page.locator('#inpProdPoints').inputValue(), /350毫升/)
@@ -117,19 +119,23 @@ try {
   await page.locator('#btnSaveProduct').click(); await page.waitForFunction(() => document.getElementById('workspacePage').dataset.dirty === 'false')
   await page.screenshot({ path: `${output}/product.png`, animations: 'disabled' })
 
-  // Live workbench (开播工作台) also supports selecting knowledge docs and AI generating scripts while running.
+  // Live workbench (开播工作台) also supports selecting knowledge docs, script count, and AI generating scripts while running.
   await page.locator('.nav-item[data-tab="overview"]').click()
   await page.locator('#btnStart').click()
   await page.waitForFunction(() => document.getElementById('tab-overview').getAttribute('data-stage') === 'live')
+  assert.equal(await page.locator('#liveInpScriptCount').inputValue(), '3')
   await page.locator('#btnLiveClearSelectedDocs').click()
   await page.locator('#btnLiveGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('liveScriptGenerationStatus').textContent.includes('勾选至少一份知识库文档'))
   await page.locator('input[name="live_script_knowledge_doc"]').first().check()
   assert.equal(await page.locator('input[name="script_knowledge_doc"]').first().isChecked(), true)
   await page.locator('#inpLiveScript').fill('')
+  await page.locator('#liveInpScriptCount').selectOption('2')
+  assert.equal(await page.locator('#inpScriptCount').inputValue(), '2')
   await page.locator('#btnLiveGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('inpLiveScript').value.includes('19元/个'))
-  assert.equal(await page.locator('#liveScriptCount').textContent(), '9 段')
+  assert.equal(await page.locator('#liveScriptCount').textContent(), '6 段')
+  assert.match(await page.locator('#liveScriptGenerationStatus').textContent(), /生成 2 组、6 段/)
   await page.locator('#btnApplyLiveScript').click()
   await page.waitForFunction(() => document.getElementById('liveScriptStatus').textContent.includes('已保存'))
   assert.match(controller.product.points, /19元\/个/)
@@ -138,7 +144,9 @@ try {
   await page.waitForFunction(() => document.getElementById('tab-overview').getAttribute('data-stage') === 'prepare')
 
   await page.locator('.nav-item[data-tab="product"]').click()
+  assert.equal(await page.locator('#inpScriptCount').inputValue(), '2')
   await page.locator('#inpScriptCount').selectOption('3')
+  assert.equal(await page.locator('#liveInpScriptCount').inputValue(), '3')
   await page.locator('#btnGenerateScript').click()
   await page.waitForFunction(() => document.getElementById('scriptGenerationStatus').textContent.includes('生成 3 组、9 段'))
   assert.equal(await page.locator('#segmentCountBadge').textContent(), '9 段')

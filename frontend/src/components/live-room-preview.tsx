@@ -7,6 +7,8 @@ type RoomState = { url?: string; status?: string; message?: string }
 
 export function LiveRoomPreview() {
   const container = useRef<HTMLElement>(null)
+  const screen = useRef<HTMLDivElement>(null)
+  const [screenSize, setScreenSize] = useState({ width: 0, height: 0 })
   const [room, setRoom] = useState<RoomState>({})
   const [liveStage, setLiveStage] = useState(false)
   const [visible, setVisible] = useState(false)
@@ -16,7 +18,24 @@ export function LiveRoomPreview() {
   const [running, setRunning] = useState(false)
   const [loggingIn, setLoggingIn] = useState(false)
   const connected = !!room.url && !['disconnected', 'connecting'].includes(room.status || '')
-  const { source, error, updated, setError } = useRoomFrames('room', visible && connected && liveStage, `${room.url || ''}:${retry}`)
+  // Keep the remote desktop page and this display at the same aspect ratio.
+  // A desktop-sized viewport preserves Douyin's video and right-hand comments.
+  const ratio = screenSize.width / screenSize.height
+  const width = Math.max(1280, 720 * ratio)
+  const height = width / ratio
+  const scale = Math.min(1, 4096 / Math.max(width, height))
+  const viewport = screenSize.width > 0 && screenSize.height > 0
+    ? { width: Math.round(width * scale), height: Math.round(height * scale) } : undefined
+  const { source, error, updated, setError } = useRoomFrames('room', visible && connected && liveStage && !!viewport, `${room.url || ''}:${retry}`, viewport)
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      setScreenSize({ width, height })
+    })
+    if (screen.current) observer.observe(screen.current)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     setLiveStage(document.getElementById('tab-overview')?.dataset.stage === 'live')
@@ -91,15 +110,17 @@ export function LiveRoomPreview() {
       <span className="hint-line">请在当前直播页完成登录，登录后再开始运行。</span>
     </div>}
     {openError && <p className="hint-line" role="alert">{openError}</p>}
-    <div className="live-preview-screen">
-      {source ? <img src={source} alt="已连接抖音直播间的完整页面画面" /> : <div className="live-preview-empty">
+    <div className="live-preview-screen" ref={screen}>
+      {source ? <div className="live-preview-viewport" role="region" aria-label="直播间实时画面，包含完整评论区">
+        <img src={source} alt="直播间实时画面及右侧完整评论区" />
+      </div> : <div className="live-preview-empty">
         <MonitorPlay size={42} strokeWidth={1.3} aria-hidden="true" />
         <strong>{error ? '画面暂时不可用' : connected ? '正在获取直播间画面…' : '在这里查看你的直播间'}</strong>
         <p>{error || (connected ? room.message : '先在开播准备中连接直播间，即可同步查看直播视频、商品和互动区。')}</p>
         {!connected && <button className="btn btn-primary-soft" onClick={() => window.dispatchEvent(new CustomEvent('assistant-goto-prepare'))}>前往连接直播间</button>}
       </div>}
     </div>
-    <div className="live-preview-footer"><span>完整页面 · 静音预览 · 约每秒刷新一次</span><span>{updated ? `最近更新 ${updated}` : '连接与播报状态以工作台提示为准'}</span></div>
+    <div className="live-preview-footer"><span>实时画面 · 静音 · 自动同步</span><span>{updated ? `最近更新 ${updated}` : '连接与播报状态以工作台提示为准'}</span></div>
     {error && source && <p role="status" className="hint-line">{error}</p>}
   </section>
 }

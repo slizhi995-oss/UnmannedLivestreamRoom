@@ -40,6 +40,8 @@ try {
   assert.equal(await page.locator('#loginPageText').count(), 0)
   assert.equal(await page.locator('#embeddedDouyinLogin').isVisible(), false)
   const loginPage = room.accountPage
+  assert.equal(await loginPage.locator('#panel').isVisible(), false, '专用浏览器交由用户手动打开登录，不自动点击官方页面')
+  await loginPage.locator('#login').click()
   await loginPage.locator('#panel').waitFor({ state: 'visible' })
   await loginPage.locator('#phone').fill('模拟账号内容')
   const count = room.context.pages().length, before = navigations

@@ -74,17 +74,37 @@ try {
   assert.match(await page.locator('#sidebarAccountMeta').textContent(), /test123/)
   await page.screenshot({ path: `${output}/workspace-account-dock.png`, animations: 'disabled' })
 
-  // A fresh entry always shows the hero; an already verified account can continue.
-  await page.reload(); await page.waitForFunction(() => document.getElementById('welcomeLoginLabel').textContent === '继续进入工作台')
-  assert.equal(await page.locator('#welcomePage').isVisible(), true)
-  await page.locator('#btnWelcomeLogin').click()
-  assert.equal(await page.locator('#workspacePage').isVisible(), true)
-  assert.equal(logins, 1)
+  // Restored accounts enter automatically, including reload and new tabs.
+  await page.reload()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
+  assert.equal(await page.locator('#welcomePage').isVisible(), false)
+  assert.equal(logins, 1, 'restored entry must not launch another login')
   assert.equal(await page.locator('#sidebarAccountNickname').textContent(), '首页测试账号')
+  const restoredPage = await browser.newPage()
+  restoredPage.on('pageerror', error => errors.push(error.message))
+  await restoredPage.goto(app.url)
+  await restoredPage.locator('#workspacePage').waitFor({ state: 'visible' })
+  assert.equal(logins, 1)
+  // An authenticated account must not redirect an active Admin page.
+  const adminPage = await browser.newPage()
+  adminPage.on('pageerror', error => errors.push(error.message))
+  const adminUrl = new URL(app.url); adminUrl.hash = 'admin'
+  await adminPage.goto(adminUrl.href)
+  await adminPage.locator('#adminPage').waitFor({ state: 'visible' })
+  await adminPage.waitForFunction(() => document.getElementById('sidebarAccountStatusText').textContent === '已登录')
+  assert.equal(await adminPage.locator('#workspacePage').isVisible(), false)
+  await adminPage.close(); await restoredPage.close()
 
   // Session expiration while inside workspace returns to login page.
   loggedOut()
   await page.waitForFunction(() => !document.getElementById('welcomePage').hidden && document.getElementById('workspacePage').hidden)
+
+  // A login completed outside this tab must also enter automatically.
+  loggedIn()
+  await page.locator('#workspacePage').waitFor({ state: 'visible' })
+  assert.equal(logins, 1, 'SSE confirmation must not require another login click')
+  loggedOut()
+  await page.locator('#welcomePage').waitFor({ state: 'visible' })
 
   // Manual account detection supports sites whose login state arrives late.
   loggedOut(); verifyOnCheck = true
@@ -106,7 +126,7 @@ try {
   assert.equal(await errorPage.locator('#workspacePage').isVisible(), false)
   assert.equal(controller.state().room.account.logged_in, false)
   assert.deepEqual(errors, [])
-  const report = { heroIsFirstPage: 'passed', loginRequiredBeforeEntry: 'passed', oldDockButtonsRemoved: 'passed', sidebarAccountDisplayed: 'passed', mobileLoginEntry: 'passed', verifiedLoginEntersWorkspace: 'passed', existingAccountContinue: 'passed', sessionExpiryReturnsToLogin: 'passed', manualAccountCheck: 'passed', failedLoginStaysOnLogin: 'passed', responsiveWidths: [390, 768, 1440], errors }
+  const report = { heroIsFirstPage: 'passed', loginRequiredBeforeEntry: 'passed', oldDockButtonsRemoved: 'passed', sidebarAccountDisplayed: 'passed', mobileLoginEntry: 'passed', verifiedLoginEntersWorkspace: 'passed', restoredAccountAutoEntry: 'passed', newTabAutoEntry: 'passed', externalLoginAutoEntry: 'passed', adminRoutePreserved: 'passed', sessionExpiryReturnsToLogin: 'passed', manualAccountCheck: 'passed', failedLoginStaysOnLogin: 'passed', responsiveWidths: [390, 768, 1440], errors }
   await writeFile(`${output}/report.json`, JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report, null, 2))
 } finally { await browser.close(); await app.close(); await rm(directory, { recursive: true, force: true }) }

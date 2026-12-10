@@ -39,7 +39,7 @@ export function VoiceSettingsPanel({ scope }: VoiceSettingsPanelProps) {
     >
       {isLive && (
         <div className="status-banner live-voice-running-hint" id="liveVoiceRunningHint" hidden={true}>
-          {"当前正在直播运行中：可试听示例音色原声；如需切换、试听合成或克隆音色，请先点击右上角「停止」。"}
+          {"现在已经开播了，请先停止直播后再设置音色。"}
         </div>
       )}
 

@@ -1,0 +1,8 @@
+{
+  "comments": [
+    { "id": "c-001", "user": "观众甲", "user_id": "viewer-a", "text": "在哪下单？我要两件" },
+    { "id": "c-002", "user": "观众甲", "user_id": "viewer-a", "text": "有没有优惠？" },
+    { "id": "c-003", "user": "观众乙", "user_id": "viewer-b", "text": "今天主播状态不错" },
+    { "id": "c-004", "user": "观众丙", "user_id": "viewer-c", "text": "这个多少钱？" }
+  ]
+}
