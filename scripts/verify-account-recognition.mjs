@@ -19,11 +19,12 @@ const menu = (id, name) => `<div hidden><div class="userMenuPanelShadowAnimation
   <div><a href="/user/recommended-account">推荐作者</a><span>退出登录</span></div>
 </div></div></div>`
 const header = (id = 'self', name = account.nickname) => `<div id="douyin-header-menuCt"><div>${avatar(`/user/${id}`)}${menu(id, name)}</div></div>`
+const paceData = info => `<script>self.__pace_f=self.__pace_f||[];self.__pace_f.push([1,${JSON.stringify(`0:{"pathname":"/","defaultHeaderUserInfo":${JSON.stringify(info)}}`)}])</script>`
 const check = async body => {
   html = '<!doctype html><meta charset="utf-8">' + body
   room.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '' }
   room.observedAccounts = new WeakMap()
-  await room.accountPage.goto('https://www.douyin.com/jingxuan')
+  await room.accountPage.goto('https://live.douyin.com/')
   await room.inspectAccount()
   return room.account
 }
@@ -41,6 +42,12 @@ try {
 
   result = await check(`<div id="douyin-header-menuCt">${avatar('/user/self')}</div>` + data(state(account)))
   assert.equal(result.logged_in, true, 'server-rendered current user works before the menu is ever opened')
+  result = await check(`<div id="douyin-header-menuCt">${avatar('//www.douyin.com/user/self')}</div>` + paceData({ isLogin: true, info: { ...account, shortId: '$undefined' } }))
+  assert.equal(result.logged_in, true, 'live.douyin.com Pace defaultHeaderUserInfo recognizes the signed-in user')
+  assert.equal(result.user_id, account.secUid)
+  assert.equal(result.platform_id, account.uniqueId)
+  result = await check(`<div id="douyin-header-menuCt">${avatar('//www.douyin.com/user/self')}</div>` + paceData({ isLogin: false, info: { uid: '$undefined', secUid: '$undefined', nickname: '$undefined' } }))
+  assert.equal(result.logged_in, false, 'live.douyin.com guest Pace data must not become a login')
   result = await check(header(account.secUid))
   assert.equal(result.logged_in, true, 'a concrete current-user link and its own hidden menu work without a profile response')
   assert.equal(result.user_id, account.secUid)

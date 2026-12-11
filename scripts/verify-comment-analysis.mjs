@@ -127,9 +127,11 @@ try {
   // Integration: real room reader -> independent analysis events -> timed backend -> clickable UI.
   const requests = []
   let failAtRequest = 0
+  let modelGate = null
   modelServer = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks)); requests.push(body)
+    if (modelGate) await modelGate
     if (requests.length === failAtRequest) { res.end(JSON.stringify(responseFor([]))); return }
     res.end(JSON.stringify(responseFor(resultFor(JSON.parse(body.messages[1].content).comments))))
   })
@@ -153,6 +155,7 @@ try {
   const unauthenticated = await nativeFetch(origin + '/api/admin/comment-analysis/save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Assistant-Token': app.token }, body: '{}' })
   assert.equal(unauthenticated.status, 401)
   await page.goto(`${origin}/admin?token=${app.token}`)
+  assert.equal(await page.locator('#analysisDemoButton').isDisabled(), true, '未配置模型时禁用演示按钮')
   await page.locator('#inpAdminPassword').fill('admin123'); await page.locator('#btnAdminLogin').click()
   await page.locator('#adminCommentAnalysisConfig').waitFor({ state: 'visible' })
   const key = 'sk-fixture-purchase-intent'
@@ -201,7 +204,7 @@ try {
   assert.equal('purchase_viewers' in failedBody, false, '后续批次失败时不能将前一批结果当完整结果返回')
   assert.deepEqual(controller.analysis.state(), beforeEvaluation)
   failAtRequest = 0
-  const initialRequests = requests.length
+  let initialRequests = requests.length
   await controller.action('/api/open-room', { room_url: 'https://live.douyin.com/12345' })
   assert.equal(controller.analysis.state().pending_comments, 2, '读取到的评论必须交给分析模块')
   await room.inspect(); await room.read(); await room.inspect()
@@ -214,6 +217,34 @@ try {
   await page.locator('#analysisShowResults').click()
   assert.equal(await page.locator('#analysisView').isVisible(), true)
   assert.equal(await page.locator('#analysisFilter, #analysisMetrics, #analysisCorrection, #analysisExpandBtn').count(), 0)
+  // The demo uses the real analysis endpoint with bundled comments, independent of the live window.
+  const beforeDemo = controller.analysis.state(), requestsBeforeDemo = requests.length
+  let releaseDemo
+  modelGate = new Promise(resolve => { releaseDemo = resolve })
+  try {
+    await page.locator('#analysisDemoButton').click()
+    assert.equal(await page.locator('#analysisDemoButton').isDisabled(), true)
+    assert.equal(await page.locator('#analysisDemoCard').isVisible(), true)
+    assert.equal(await page.locator('.analysis-demo-comments li').count(), 20)
+    assert.match(await page.locator('#analysisDemoStatus').textContent(), /正在调用模型/)
+    await page.locator('#analysisDemoButton').evaluate(button => button.click())
+  } finally { releaseDemo(); modelGate = null }
+  await page.waitForFunction(() => document.getElementById('analysisDemoStatus').textContent.includes('演示分析完成'))
+  assert.equal(requests.length, requestsBeforeDemo + 1, '重复点击只发送一次模型请求')
+  assert.equal(JSON.parse(requests.at(-1).messages[1].content).comments.length, 20)
+  assert.match(await page.locator('#analysisDemoSummary').textContent(), /20 条评论，涉及 18 位观众/)
+  assert.equal(await page.locator('#analysisDemoButton').isEnabled(), true)
+  assert.deepEqual(controller.analysis.state(), beforeDemo, '演示不影响直播评论、计时和汇总')
+  await page.screenshot({ path: `${output}/demo-desktop.png`, animations: 'disabled' })
+  failAtRequest = requests.length + 1
+  await page.locator('#analysisDemoButton').click()
+  await page.waitForFunction(() => document.getElementById('analysisDemoStatus').textContent.includes('演示分析失败'))
+  assert.equal(await page.locator('#analysisDemoSummary').isVisible(), false, '失败不保留上一次的成功结果')
+  assert.equal(await page.locator('#analysisDemoButton').isEnabled(), true)
+  failAtRequest = 0
+  await page.locator('#analysisDemoButton').click()
+  await page.waitForFunction(() => document.getElementById('analysisDemoStatus').textContent.includes('演示分析完成'))
+  initialRequests = requests.length
   await page.locator('#chkCommentAnalysis').uncheck()
   await page.waitForFunction(() => !document.getElementById('chkCommentAnalysis').disabled)
   assert.equal(controller.settings.comment_analysis_enabled, false)
@@ -249,6 +280,7 @@ try {
   assert.equal(controller.analysis.state().session.cursor, beforeAll.session.cursor)
   assert.deepEqual(controller.analysis.state().report, beforeAll.report)
   await page.waitForFunction(() => document.getElementById('analysisSummaryText').textContent.includes('3 位观众表达了购买意向'))
+  assert.match(await page.locator('#analysisDemoSummary').textContent(), /20 条评论，涉及 18 位观众/, '实时状态更新不会覆盖演示结果')
   assert.equal(controller.settings.comment_replies_enabled, false)
   assert.equal(await room.page.evaluate(() => window.submissions), 0)
   await page.evaluate(() => document.querySelectorAll('.toast').forEach(el => el.remove()))
@@ -263,13 +295,16 @@ try {
     })
     assert.equal(hit, true, '分析开关不能被浮层遮挡')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await page.locator('#analysisDemoButton').scrollIntoViewIfNeeded()
+    assert.equal(await page.locator('#analysisDemoButton').isVisible(), true)
   }
+  await page.screenshot({ path: `${output}/demo-mobile.png`, animations: 'disabled' })
   await page.screenshot({ path: `${output}/summary-mobile.png`, animations: 'disabled' })
   await page.reload()
   await page.locator('#liveCommentsTab').click(); await page.locator('#analysisShowResults').click()
   assert.match(await page.locator('#analysisSummaryText').textContent(), /3 位观众表达了购买意向/)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ twentyMinuteBoundary: 'passed', distinctViewers: 'passed', multiBatch: 'passed', persistence: 'passed', retriesAndAbort: 'passed', privacyAndSchema: 'passed', roomCollection: 'passed', adminConfig: 'passed', immediateAnalysisApi: 'passed', allCollectedCommentsApi: 'passed', apiValidationAndAuth: 'passed', clickableTabsAndToggle: 'passed', responsiveLayout: 'passed', errors }, null, 2))
+  console.log(JSON.stringify({ twentyMinuteBoundary: 'passed', distinctViewers: 'passed', multiBatch: 'passed', persistence: 'passed', retriesAndAbort: 'passed', privacyAndSchema: 'passed', roomCollection: 'passed', adminConfig: 'passed', immediateAnalysisApi: 'passed', allCollectedCommentsApi: 'passed', apiValidationAndAuth: 'passed', clickableDemoAndRetry: 'passed', clickableTabsAndToggle: 'passed', responsiveLayout: 'passed', errors }, null, 2))
 } finally {
   globalThis.fetch = nativeFetch
   await service?.close(); controller?.stop()

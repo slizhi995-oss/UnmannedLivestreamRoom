@@ -1,12 +1,24 @@
+import demo from '../../backend/examples/comment-analysis-20.json'
+
 export function createCommentAnalysisController({ apiPost, showToast, onStateUpdate }) {
   const $ = id => document.getElementById(id)
   const date = value => new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
-  let enabledPending = false, lastState = null
+  let enabledPending = false, demoPending = false, lastState = null
+
+  function updateDemoButton() {
+    const configured = lastState?.comment_analysis?.configured && lastState?.comment_analysis?.model
+    const button = $('analysisDemoButton')
+    button.disabled = demoPending || !configured
+    button.textContent = demoPending ? '正在分析…' : '演示分析'
+    button.title = configured ? '立即分析 20 条示例评论' : '请先在 Admin 后台配置评论分析密钥和模型'
+    button.setAttribute('aria-busy', String(demoPending))
+  }
 
   function update(state) {
     lastState = state
     const analysis = state.comment_analysis
     if (!analysis) return
+    updateDemoButton()
     const toggle = $('chkCommentAnalysis')
     if (!enabledPending) toggle.checked = analysis.enabled
     toggle.disabled = enabledPending || !analysis.configured
@@ -43,6 +55,29 @@ export function createCommentAnalysisController({ apiPost, showToast, onStateUpd
     }
     $('analysisShowRaw').addEventListener('click', () => switchView(false))
     $('analysisShowResults').addEventListener('click', () => switchView(true))
+    $('analysisDemoButton').addEventListener('click', async () => {
+      if (demoPending || $('analysisDemoButton').disabled) return
+      demoPending = true
+      updateDemoButton()
+      $('analysisDemoCard').hidden = false
+      $('analysisDemoCard').setAttribute('aria-busy', 'true')
+      $('analysisDemoSummary').hidden = true
+      $('analysisDemoSummary').textContent = ''
+      $('analysisDemoStatus').textContent = '正在调用模型分析 20 条示例评论，请稍候…'
+      try {
+        const result = await apiPost('/api/comment-analysis/analyze', { comments: demo.comments })
+        $('analysisDemoSummary').textContent = result.summary
+        $('analysisDemoSummary').hidden = false
+        $('analysisDemoStatus').textContent = '演示分析完成 · 以下为本次模型分析结果。'
+      } catch (error) {
+        $('analysisDemoStatus').textContent = `演示分析失败：${error.message}。可点击「演示分析」重试。`
+        showToast(error.message, 'error')
+      } finally {
+        demoPending = false
+        $('analysisDemoCard').setAttribute('aria-busy', 'false')
+        updateDemoButton()
+      }
+    })
     $('chkCommentAnalysis').addEventListener('change', async () => {
       const toggle = $('chkCommentAnalysis')
       enabledPending = true; toggle.disabled = true

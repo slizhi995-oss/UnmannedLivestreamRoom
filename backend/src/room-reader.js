@@ -1,6 +1,6 @@
 /** Runs inside the room page. No requests, credentials, private APIs or OCR. */
 export function installRoomReader() {
-  const readerVersion = 13
+  const readerVersion = 14
   if (window.__liveAssistantRoom?.version === readerVersion) return
   window.__liveAssistantRoom?.dispose?.()
   let sequence = 0, dirty = true
@@ -9,7 +9,7 @@ export function installRoomReader() {
   const clean = value => (value || '').normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g, '').replace(/\s+/g, ' ').trim()
   const visible = el => el instanceof Element && !el.hidden && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
   const all = (selector, root = document) => [...root.querySelectorAll(selector)]
-  let renderText = '', renderUser = null
+  let renderText = '', paceCount = -1, renderUser = null
   const validNickname = value => value && !/^(登录|头像|我的头像|用户头像|我|我的主页|个人主页|我的作品|我的喜欢|我的收藏|关注|粉丝|退出登录)$/.test(value)
   const profileId = link => {
     try {
@@ -19,34 +19,86 @@ export function installRoomReader() {
       return id
     } catch { return '' }
   }
+  function extractJsonObject(source, startIndex) {
+    const open = source.indexOf('{', startIndex)
+    if (open < 0) return null
+    let depth = 0, inString = false, escaped = false
+    const limit = Math.min(source.length, open + 50000)
+    for (let i = open; i < limit; i++) {
+      const ch = source[i]
+      if (inString) {
+        if (escaped) escaped = false
+        else if (ch === '\\') escaped = true
+        else if (ch === '"') inString = false
+      } else if (ch === '"') inString = true
+      else if (ch === '{') depth++
+      else if (ch === '}') {
+        if (--depth === 0) return source.slice(open, i + 1)
+      }
+    }
+    return null
+  }
+  function bootstrapUser() {
+    const text = document.getElementById('RENDER_DATA')?.textContent || ''
+    if (text) {
+      if (text !== renderText) {
+        renderText = text; paceCount = -1; renderUser = null
+        if (text.length <= 2_000_000) {
+          try { renderUser = JSON.parse(text).app?.user || null }
+          catch { try { renderUser = JSON.parse(decodeURIComponent(text)).app?.user || null } catch {} }
+        }
+      }
+      return renderUser
+    }
+    const pace = Array.isArray(window.__pace_f) ? window.__pace_f : null
+    const count = pace ? pace.length : 0
+    if (renderText !== '' || count !== paceCount) {
+      renderText = ''; paceCount = count; renderUser = null
+      if (pace && count <= 500) {
+        for (const entry of pace) {
+          const chunk = Array.isArray(entry) ? entry[1] : entry
+          if (typeof chunk !== 'string' || !chunk.includes('defaultHeaderUserInfo')) continue
+          const marker = chunk.indexOf('"defaultHeaderUserInfo"')
+          const raw = marker >= 0 ? extractJsonObject(chunk, marker + 23) : null
+          if (!raw) continue
+          try {
+            const parsed = JSON.parse(raw)
+            if (parsed && typeof parsed === 'object') {
+              const info = parsed.info && typeof parsed.info === 'object'
+                ? Object.fromEntries(Object.entries(parsed.info).map(([k, v]) => [k, v === '$undefined' ? '' : v]))
+                : null
+              renderUser = { isLogin: parsed.isLogin === true, statusCode: parsed.statusCode ?? 0, info }
+              break
+            }
+          } catch {}
+        }
+      }
+    }
+    return renderUser
+  }
   function navigationAccount() {
-    // The current Jingxuan layout uses divs, empty avatar alt text and a hidden
-    // account menu. A visible avatar in this specific self-navigation area is
-    // required; feed/host avatars must never become login evidence.
+    // The current Douyin / Douyin Live header uses divs, empty avatar alt text
+    // and a hidden account menu. A visible avatar in this self-navigation area
+    // is required; feed/host avatars must never become login evidence.
     const navigation = document.getElementById('douyin-header-menuCt')
     if (!navigation) return null
-    const links = all('[data-e2e="live-avatar"]', navigation).filter(visible)
-      .map(avatar => avatar.closest('a[href]')).filter(link => link && navigation.contains(link) && profileId(link))
+    const avatars = all('[data-e2e="live-avatar"]', navigation).filter(visible)
+    const links = avatars.length
+      ? avatars.map(avatar => avatar.closest('a[href]')).filter(link => link && navigation.contains(link) && profileId(link))
+      : all('a[href*="/user/"]', navigation).filter(link => visible(link) && !link.closest('[class*="userMenuPanel"]') && all('img', link).some(visible) && profileId(link))
     const ids = [...new Set(links.map(profileId))]
     if (ids.length !== 1) return null
     const navigationId = ids[0], link = links[0]
-    const text = document.getElementById('RENDER_DATA')?.textContent || ''
-    if (text !== renderText) {
-      renderText = text; renderUser = null
-      if (text && text.length <= 2_000_000) {
-        try { renderUser = JSON.parse(text).app?.user || null }
-        catch { try { renderUser = JSON.parse(decodeURIComponent(text)).app?.user || null } catch {} }
-      }
-    }
-    const info = renderUser?.info
-    const matches = renderUser?.isLogin === true && renderUser.statusCode === 0 && info &&
+    const currentBootstrap = bootstrapUser()
+    const info = currentBootstrap?.info
+    const matches = currentBootstrap?.isLogin === true && currentBootstrap.statusCode === 0 && info &&
       (navigationId === 'self' || [info.secUid, info.sec_uid, info.uid].some(id => id != null && String(id) === navigationId))
     const userId = navigationId === 'self' ? matches && String(info.secUid || info.sec_uid || info.uid || '') : navigationId
     if (!userId || userId === 'self') return null
     const menu = link.parentElement?.querySelector('[class*="userMenuPanel"]') || navigation.querySelector('[class*="userMenuPanel"]')
     // Read only the identity row around the menu avatar, excluding liked
     // videos, history and other links that also point at /user/self.
-    const card = menu?.querySelector('[data-e2e="live-avatar"]')?.closest('a[href]')?.parentElement
+    const card = (menu?.querySelector('[data-e2e="live-avatar"]') || menu?.querySelector('a[href*="/user/"] img'))?.closest('a[href]')?.parentElement
     const names = card ? [...new Set(all('a[href*="/user/"]', card).filter(item => [navigationId, userId].includes(profileId(item)))
       .map(item => clean(item.textContent)).filter(validNickname))] : []
     const nickname = names.length === 1 ? names[0] : names.length === 0 && matches ? clean(info.nickname) : ''
@@ -75,9 +127,11 @@ export function installRoomReader() {
       version: readerVersion,
       snapshot() {
         const verification = all('[id*="captcha"],[class*="captcha"],iframe[src*="captcha"]').some(visible)
-        const login = all('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').some(el => visible(el) && /登录|扫码/.test(el.innerText)) ||
-          all('#douyin-header-menuCt button,#douyin-header-menuCt [role="button"]').some(el => visible(el) && /^(登录|立即登录)$/.test(clean(el.innerText)))
-        return { account: selfAccount(), status: verification ? 'verification' : login ? 'login_required' : 'waiting', chat_found: false, input_found: false, send_found: false, comments: [] }
+        const loginDialog = all('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').some(el => visible(el) && /登录|扫码/.test(el.innerText))
+        const guestHeader = all('#douyin-header-menuCt button,#douyin-header-menuCt [role="button"]').some(el => visible(el) && /^(登录|立即登录)$/.test(clean(el.innerText)))
+        const account = selfAccount()
+        const login = loginDialog || (!account && guestHeader)
+        return { account, status: verification ? 'verification' : login ? 'login_required' : 'waiting', chat_found: false, input_found: false, send_found: false, comments: [] }
       },
     }
     return
