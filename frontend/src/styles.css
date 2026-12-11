@@ -2115,6 +2115,14 @@ input:focus, textarea:focus, select:focus {
 .live-comments-section > #analysisView[hidden] { display: none; }
 .analysis-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .analysis-title-row h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.analysis-title-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.analysis-demo-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); }
+.analysis-demo-card[hidden] { display: none; }
+.analysis-demo-card h4 { margin: 0; font-size: 14px; color: var(--text-main); }
+.analysis-demo-card .hint-line { margin: 0; }
+.analysis-demo-card summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); }
+.analysis-demo-comments { max-height: 220px; overflow-y: auto; margin: 10px 0 0; padding-left: 28px; font-size: 12px; line-height: 1.8; color: var(--text-secondary); overflow-wrap: anywhere; }
+.analysis-demo-comments li + li { margin-top: 6px; }
 .analysis-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
 .analysis-toggle input { accent-color: var(--primary); cursor: pointer; }
 .analysis-summary-card { padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); }

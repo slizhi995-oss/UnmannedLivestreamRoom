@@ -31,7 +31,8 @@ room.createContext = async () => {
   const context = await createContext()
   await context.route('**/*', async route => {
     if (slowNavigation) await slowNavigation
-    const live = new URL(route.request().url()).hostname === 'live.douyin.com'
+    const url = new URL(route.request().url())
+    const live = url.hostname === 'live.douyin.com' && /^\/\d+\/?$/.test(url.pathname)
     await route.fulfill({ contentType: 'text/html; charset=utf-8', body: live ? fixture : guest }).catch(() => {})
   })
   return context
@@ -50,6 +51,7 @@ try {
   await page.locator('#welcomeLoginMount #embeddedDouyinLogin').waitFor({ state: 'visible' })
   await page.waitForFunction(() => document.querySelector('#embeddedDouyinLogin img')?.naturalWidth > 0)
   await room.accountPage.locator('#complete').waitFor({ state: 'visible' })
+  assert.equal(room.accountPage.url(), 'https://live.douyin.com/', 'initial login opens live.douyin.com directly')
   // Reproduce the real identity-verification freeze: the login request is
   // pending but its visible official page must already accept user input.
   assert.equal(controller.jobs, 1)
@@ -86,6 +88,8 @@ try {
   assert.equal(room.state().status, 'ready')
   assert.equal((await room.context.cookies('https://live.douyin.com')).some(c => c.name === 'fixture_auth'), true, 'homepage and room share the authenticated cookie jar')
   const livePage = room.page
+  assert.equal(livePage, accountPage, 'room connection reuses the live.douyin.com login tab to avoid multi-tab conflict')
+  assert.equal(room.context.pages().length, 1, 'only one live.douyin.com tab stays open')
   // A visible wrapper may contain a hidden login placeholder. It is not a prompt.
   await livePage.evaluate(() => {
     const composer = document.getElementById('composer')
@@ -104,9 +108,9 @@ try {
   await room.inspectAccount()
   assert.equal(room.account.logged_in, false, 'the old homepage cannot restore a failed live-page login')
   const profileResponse = source => ({
-    url: () => 'https://www.douyin.com/aweme/v1/web/user/profile/self/',
+    url: () => 'https://live.douyin.com/webcast/user/me/',
     request: () => ({ frame: () => ({ page: () => source }) }),
-    json: async () => ({ status_code: 0, user: { nickname: '登录测试号', sec_uid: 'current-account' } }),
+    json: async () => ({ status_code: 0, data: { nickname: '登录测试号', sec_uid: 'current-account', display_id: 'live123' } }),
   })
   await room.observeAccount(profileResponse(accountPage))
   assert.equal(room.account.logged_in, false, 'a stale homepage profile response cannot bypass the live-page prompt')

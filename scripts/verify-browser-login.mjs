@@ -25,7 +25,8 @@ try {
   let navigations = 0
   const route = route => {
     if (route.request().isNavigationRequest()) navigations++
-    return route.fulfill({ contentType: 'text/html; charset=utf-8', body: new URL(route.request().url()).hostname === 'live.douyin.com' ? fixture : home })
+    const url = new URL(route.request().url())
+    return route.fulfill({ contentType: 'text/html; charset=utf-8', body: url.hostname === 'live.douyin.com' && /^\/\d+\/?$/.test(url.pathname) ? fixture : home })
   }
   await room.context.route('**/*', route)
   const controller = await new AssistantController(undefined, room).initialize({ hotkey: false })
@@ -40,6 +41,7 @@ try {
   assert.equal(await page.locator('#loginPageText').count(), 0)
   assert.equal(await page.locator('#embeddedDouyinLogin').isVisible(), false)
   const loginPage = room.accountPage
+  assert.equal(loginPage.url(), 'https://live.douyin.com/', '浏览器登录直接打开 live.douyin.com')
   assert.equal(await loginPage.locator('#panel').isVisible(), false, '专用浏览器交由用户手动打开登录，不自动点击官方页面')
   await loginPage.locator('#login').click()
   await loginPage.locator('#panel').waitFor({ state: 'visible' })

@@ -37,16 +37,17 @@ async function abortable(operation, signal, cancel = () => {}) {
 }
 
 export class RoomBrowser extends EventEmitter {
-  constructor({ contextFactory, headless = process.env.LIVE_ASSISTANT_BROWSER_HEADLESS === '1' || (process.env.LIVE_ASSISTANT_BROWSER_HEADLESS !== '0' && process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY), allowedUrl = value => { try { liveRoomUrl(value); return true } catch { return false } } } = {}) {
+  constructor({ contextFactory, headless = process.env.LIVE_ASSISTANT_BROWSER_HEADLESS === '1' || (process.env.LIVE_ASSISTANT_BROWSER_HEADLESS !== '0' && process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY), embeddedLogin = process.env.LIVE_ASSISTANT_EMBEDDED_LOGIN === '1' || headless, allowedUrl = value => { try { liveRoomUrl(value); return true } catch { return false } } } = {}) {
     super(); this.contextFactory = contextFactory; this.allowedUrl = allowedUrl
     this.headless = headless
+    this.embeddedLogin = embeddedLogin
     this.info = { connected: false, status: 'disconnected', message: '粘贴房间链接后点击“连接直播间”，系统自动读取评论。', chat_found: false, input_found: false, send_found: false, url: '', comments: [], login_pending: false, login_error: '' }
     this.readGeneration = null; this.readSequence = null
     this.analysisGeneration = null; this.analysisSequence = null
     this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '请先登录抖音。' }
     this.observedAccounts = new WeakMap()
   }
-  state() { return structuredClone({ ...this.info, account: this.account, login_available: !!(this.accountPage && !this.accountPage.isClosed() || this.page && !this.page.isClosed()), login_mode: this.headless ? 'embedded' : 'browser' }) }
+  state() { return structuredClone({ ...this.info, account: this.account, login_available: !!(this.accountPage && !this.accountPage.isClosed() || this.page && !this.page.isClosed()), login_mode: this.embeddedLogin ? 'embedded' : 'browser' }) }
   update(patch) {
     const next = { ...this.info, ...patch }
     if (JSON.stringify(next) !== JSON.stringify(this.info)) { this.info = next; this.emit('state', this.state()) }
@@ -61,8 +62,8 @@ export class RoomBrowser extends EventEmitter {
       headless: this.headless, chromiumSandbox: true,
       // Visible windows follow their real size; a fixed emulated viewport
       // leaves a blank strip after maximizing and misrepresents click positions.
-      viewport: this.headless ? { width: 1280, height: 800 } : null,
-      locale: 'zh-CN', args: ['--mute-audio'],
+      viewport: this.embeddedLogin ? { width: 1280, height: 800 } : null,
+      locale: 'zh-CN', args: ['--mute-audio', ...(this.embeddedLogin && !this.headless ? ['--window-size=1280,800'] : [])],
       // Keep Chrome's normal popup protection in this user-operated browser.
       ignoreDefaultArgs: ['--disable-popup-blocking'], timeout: 20000,
     }
@@ -100,6 +101,10 @@ export class RoomBrowser extends EventEmitter {
     if (this.observedAccounts.get(page) === fingerprint) return
     this.observedAccounts.set(page, fingerprint)
     if ((page === this.page || page === this.accountPage) && snapshot?.status === 'login_required') {
+      if (this.hydrationUntil && Date.now() < this.hydrationUntil) {
+        this.observedAccounts.delete(page)
+        return
+      }
       const wasLoggedIn = this.account.logged_in
       if (this.accountPage && this.accountPage !== page) this.observedAccounts.delete(this.accountPage)
       this.account = { logged_in: false, nickname: '', user_id: '', platform_id: '', avatar_url: '', message: '抖音登录已失效，请重新打开抖音登录。' }
@@ -110,12 +115,12 @@ export class RoomBrowser extends EventEmitter {
   async observeAccount(response) {
     try {
       const url = new URL(response.url())
-      if (!['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(url.hostname) || !/\/user\/profile\/self\/?$/.test(url.pathname)) return
+      if (!['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(url.hostname) || !/(?:\/user\/profile\/self|\/webcast\/user\/me)\/?$/.test(url.pathname)) return
       // Observe the website's own authenticated self-profile response; never copy
       // browser cookies or call undocumented signed APIs on the user's behalf.
       const context = this.context
       const source = response.request().frame().page()
-      const data = await response.json(), user = data.user
+      const data = await response.json(), user = data.user || data.data
       if (!context || context !== this.context || source.isClosed()) return
       // The profile response may arrive just after a successful login, while
       // info still describes the old prompt. Read the current document before
@@ -125,7 +130,15 @@ export class RoomBrowser extends EventEmitter {
       if (source !== this.page && this.page && !this.page.isClosed() && this.info.status === 'login_required') return
       if (source === this.page) await this.inspect()
       if (context !== this.context || source.isClosed()) return
-      if (data.status_code === 0 && user?.nickname && (user.sec_uid || user.uid)) this.acceptAccount({ nickname: user.nickname, user_id: user.sec_uid || user.uid, platform_id: user.unique_id || user.short_id, avatar_url: user.avatar_thumb?.url_list?.[0] || user.avatar_medium?.url_list?.[0] || '' })
+      const userId = user?.sec_uid || user?.uid || user?.id_str || (user?.id ? String(user.id) : '')
+      if (data.status_code === 0 && user?.nickname && userId && String(userId) !== '0') {
+        this.acceptAccount({
+          nickname: user.nickname,
+          user_id: userId,
+          platform_id: user.unique_id || user.display_id || user.short_id,
+          avatar_url: user.avatar_thumb?.url_list?.[0] || user.avatar_medium?.url_list?.[0] || '',
+        })
+      }
     } catch {}
   }
   async ensureContext(signal) {
@@ -153,8 +166,9 @@ export class RoomBrowser extends EventEmitter {
         this.polling = true
         const context = this.context
         const task = (async () => {
-          if (this.accountPage && !this.accountPage.isClosed()) await this.inspectAccount()
-          if (this.page && !this.page.isClosed()) await this.inspect()
+          const hasLivePage = this.page && !this.page.isClosed()
+          if (this.accountPage && !this.accountPage.isClosed() && (!hasLivePage || this.accountPage !== this.page)) await this.inspectAccount()
+          if (hasLivePage) await this.inspect()
         })()
         task.catch(error => {
           if (context !== this.context) return
@@ -177,24 +191,30 @@ export class RoomBrowser extends EventEmitter {
   }
   async openLogin(signal) {
     await this.ensureContext(signal)
-    // Once a room is open, sign in on that exact page, even if its login
-    // prompt has not yet been detected. Do not create another live session.
+    // Sign in directly on live.douyin.com and reuse the same tab for room
+    // connection so douyin.com and live.douyin.com never conflict.
     const liveLogin = this.page && !this.page.isClosed() && desktopRoomUrl(this.page.url())
-    const page = liveLogin ? this.page : this.accountPage && !this.accountPage.isClosed() ? this.accountPage : this.context.pages().find(page => !page.isClosed() && page.url() === 'about:blank') || await this.context.newPage()
+    const isLiveHost = value => { try { return new URL(value).hostname === 'live.douyin.com' } catch { return false } }
+    const page = liveLogin
+      ? this.page
+      : this.accountPage && !this.accountPage.isClosed()
+        ? this.accountPage
+        : this.context.pages().find(page => !page.isClosed() && (page.url() === 'about:blank' || isLiveHost(page.url()))) || await this.context.newPage()
     if (!liveLogin) this.accountPage = page
+    await this.closeOtherLivePages(page, signal)
     this.emit('state', this.state())
     await page.bringToFront()
     if (!liveLogin) {
-      // Repeated login clicks should focus the existing form, not reload an
-      // in-progress login or verification challenge.
-      if (!['www.douyin.com', 'douyin.com', 'live.douyin.com'].includes(new URL(page.url()).hostname))
-        await abortable(page.goto('https://www.douyin.com/', { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
+      // Repeated login clicks should focus the existing live.douyin.com form,
+      // not reload an in-progress login or verification challenge.
+      if (!isLiveHost(page.url()))
+        await abortable(page.goto('https://live.douyin.com/', { waitUntil: 'domcontentloaded', timeout: 30000 }), signal, () => page.close())
     }
     await this.inspectAccount(signal)
     // A visible browser is a direct handoff: the user operates the official
     // page. Embedded servers may open its login form for the remote viewer.
-    if (this.headless && (!this.account.logged_in || (liveLogin && ['login_required', 'verification'].includes(this.info.status)))) await this.openWebLogin(page, signal)
-    if (!this.account.logged_in || liveLogin) this.account.message = this.headless
+    if (this.embeddedLogin && (!this.account.logged_in || (liveLogin && ['login_required', 'verification'].includes(this.info.status)))) await this.openWebLogin(page, signal)
+    if (!this.account.logged_in || liveLogin) this.account.message = this.embeddedLogin
       ? '请在下方抖音官方网页完成登录，系统会自动检测登录结果。'
       : '请在打开的浏览器窗口直接登录抖音，登录成功后会自动进入工作台。'
     await this.inspectAccount(signal); this.startPolling(); this.emit('state', this.state())
@@ -215,9 +235,10 @@ export class RoomBrowser extends EventEmitter {
       const form = page.locator('[role="dialog"],[class*="login-panel"],[class*="login-dialog"]').filter({ hasText: /登录|验证/ })
         .or(page.locator('[id*="captcha"],iframe[src*="captcha"]'))
       for (const item of await form.all()) if (await item.isVisible()) return
-      const login = page.getByRole('button', { name: /^(登录|立即登录)$/ }).or(page.getByText(/^登录$/))
+      const loginButton = page.getByRole('button', { name: /^(登录|立即登录)$/ })
+      const login = loginButton.or(page.getByText(/^登录$/))
       if (!this.account.logged_in) await login.first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
-      await clickVisible(login)
+      if (!await clickVisible(loginButton)) await clickVisible(page.getByText(/^登录$/))
     } catch (error) {
       signal?.throwIfAborted()
       // The user can operate the official page directly if its layout changes.
@@ -252,12 +273,20 @@ export class RoomBrowser extends EventEmitter {
       const state = await this.inspect(signal)
       if (state.status !== 'session_conflict') return state
     }
+    const wasLoggedIn = !!this.account.logged_in
     this.connecting = true; this.requestedUrl = url; this.boundKey = ''
     clearInterval(this.pollTimer)
     this.update({ connected: false, status: 'connecting', message: '正在打开直播间并自动查找评论区…', url, chat_found: false, input_found: false, send_found: false, comments: [] })
     try {
       await this.ensureContext(signal)
-      if (!this.page || this.page.isClosed()) this.page = this.context.pages().find(page => page !== this.accountPage && !page.isClosed()) || await this.context.newPage()
+      // Reuse the live.douyin.com login tab instead of opening a second live tab
+      // so the homepage stream and target room never compete on the same account.
+      if (!this.page || this.page.isClosed()) {
+        this.page = (this.accountPage && !this.accountPage.isClosed() ? this.accountPage : null)
+          || this.context.pages().find(page => !page.isClosed())
+          || await this.context.newPage()
+      }
+      this.accountPage = this.page
       const page = this.page
       await this.closeOtherLivePages(page, signal)
       page.setDefaultTimeout(5000)
@@ -273,22 +302,32 @@ export class RoomBrowser extends EventEmitter {
       if (!this.allowedUrl(page.url()) || !desktopRoomUrl(page.url())) throw new Error('当前页面没有进入目标直播间，请使用电脑端完整直播间地址；抖音首页和主播主页不能读取直播评论。')
       this.boundKey = roomKey(page.url())
       const deadline = Date.now() + 12000
+      this.hydrationUntil = wasLoggedIn ? Date.now() + 1500 : 0
       let state = await this.inspect(signal)
-      while (state.status === 'waiting' && Date.now() < deadline) {
+      while ((state.status === 'waiting' || (this.hydrationUntil && state.status === 'login_required' && Date.now() < this.hydrationUntil)) && Date.now() < deadline) {
         await wait(200, signal)
         state = await this.inspect(signal)
+      }
+      if (this.hydrationUntil) {
+        this.hydrationUntil = 0
+        if (state.status === 'login_required') state = await this.inspect(signal)
       }
       this.startPolling()
       return this.state()
     } catch (error) { this.update({ connected: false, status: 'error', message: signal?.aborted ? '连接已取消。' : error.message }); throw error }
-    finally { this.connecting = false }
+    finally { this.hydrationUntil = 0; this.connecting = false }
   }
   async closeOtherLivePages(activePage, signal) {
     for (const page of this.context.pages()) {
       signal?.throwIfAborted()
-      // This dedicated session owns one live room. Multiple live tabs using
-      // the same account cause Douyin to evict the previous player/chat.
-      if (page !== activePage && !page.isClosed() && desktopRoomUrl(page.url())) await page.close()
+      // This dedicated session owns one Douyin Live page. Multiple Douyin/live
+      // tabs using the same account cause login conflicts or player eviction.
+      if (page === activePage || page.isClosed()) continue
+      let isDouyin = !!desktopRoomUrl(page.url())
+      if (!isDouyin) {
+        try { isDouyin = ['live.douyin.com', 'www.douyin.com', 'douyin.com'].includes(new URL(page.url()).hostname) } catch {}
+      }
+      if (isDouyin) await page.close()
     }
   }
   validatePage() {
