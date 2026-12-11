@@ -2121,3 +2121,40 @@ input:focus, textarea:focus, select:focus {
 .analysis-summary-period { margin: 0 0 10px; font-size: 12px; color: var(--text-muted); line-height: 1.6; }
 .analysis-summary-text { margin: 0; font-size: 15px; line-height: 1.9; color: var(--text-main); overflow-wrap: anywhere; }
 .analysis-count-note { margin-top: auto; font-size: 11px; }
+
+/* 工作台单点登录过渡态(2026-12-11)：换取会话期间的全屏加载，避免先渲染欢迎登录页 */
+.sso-transition {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-canvas);
+}
+.sso-transition-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 36px 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+}
+.sso-transition-card strong { font-size: 16px; color: var(--text-primary); }
+.sso-transition-card p { margin: 0; font-size: 13px; color: var(--text-muted); }
+.sso-transition-spinner {
+  width: 26px;
+  height: 26px;
+  border: 3px solid var(--primary-soft);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: ssoSpin 0.8s linear infinite;
+}
+@keyframes ssoSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .sso-transition-spinner { animation-duration: 1.6s; }
+}

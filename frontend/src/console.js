@@ -6,16 +6,77 @@ import { createCommentAnalysisController } from './comment-analysis-controller'
 import { COSYVOICE_PRESET_CATEGORIES, COSYVOICE_PRESET_VOICES, findPresetVoice } from '../../shared/cosyvoice-voices.mjs'
 import { HOST_PERSONAS, validatePersona } from '../../shared/host-personas.mjs'
 
+// 工作台单点登录幂等标记(模块级)：ticket 一次性消费，重复初始化或组件重挂载都不会二次提交。
+let workbenchSsoConsumed = false;
+
 export function initializeConsole() {
   "use strict";
 
-  const TOKEN = window.__ASSISTANT_TOKEN__ || new URLSearchParams(location.search).get("token") || sessionStorage.getItem("live-assistant-token") || "";
+  let TOKEN = window.__ASSISTANT_TOKEN__ || new URLSearchParams(location.search).get("token") || sessionStorage.getItem("live-assistant-token") || "";
   if (TOKEN) sessionStorage.setItem("live-assistant-token", TOKEN);
   if (location.search.includes("token=")) {
     try {
       const cleanUrl = location.pathname + location.hash;
       history.replaceState(null, "", cleanUrl);
     } catch (_) {}
+  }
+
+  // ------------------------------------------------------------------
+  // 工作台单点登录(2026-12-11)：门户点击「无人直播间」卡片跳转 /ai-living/?ticket=<48位hex>。
+  // 应用启动最早期消费：已有本地会话(TOKEN)则仅抹参直进；否则先挂全屏过渡加载态(不闪欢迎
+  // 登录页)，POST /api/auth/sso 换会话后按正常登录方式持久化；失败抹参落欢迎页，仍可手动登录。
+  // ------------------------------------------------------------------
+  const SSO_TICKET = (() => { try { return (new URLSearchParams(location.search).get("ticket") || "").trim(); } catch (_) { return ""; } })();
+  let ssoFailed = false;
+  const stripSsoTicket = () => {
+    try {
+      const clean = new URL(location.href);
+      if (!clean.searchParams.has("ticket")) return;
+      clean.searchParams.delete("ticket");
+      history.replaceState(null, "", clean.pathname + clean.search + clean.hash);
+    } catch (_) {}
+  };
+  const showSsoTransition = () => {
+    const el = document.createElement("div");
+    el.className = "sso-transition";
+    el.setAttribute("role", "status");
+    el.innerHTML = '<div class="sso-transition-card"><span class="sso-transition-spinner" aria-hidden="true"></span><strong>正在通过工作台进入无人直播间…</strong><p>单点登录校验中，请稍候。</p></div>';
+    document.body.appendChild(el);
+    return el;
+  };
+  async function bootstrapWorkbenchSso() {
+    if (workbenchSsoConsumed || !SSO_TICKET) return;
+    workbenchSsoConsumed = true;
+    stripSsoTicket();
+    if (TOKEN) return; // 已有本地会话(启动注入/历史标签页)，不再重复消费票据
+    const overlay = showSsoTransition();
+    let failureMessage = "";
+    try {
+      const res = await fetch("/api/auth/sso", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket: SSO_TICKET }),
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok && typeof data.token === "string" && data.token) {
+        // 与正常登录同路持久化：控制台令牌存 sessionStorage(同一 "live-assistant-token" 键)；
+        // workbench 管理员加发 Admin 会话(同一 "live-admin-token" 键)，打开 /admin 无需再输密码。
+        sessionStorage.setItem("live-assistant-token", data.token);
+        if (data.admin_token) sessionStorage.setItem("live-admin-token", data.admin_token);
+        TOKEN = data.token;
+      } else {
+        failureMessage = data?.error || "单点登录票据无效或已过期，请从工作台重新进入。";
+      }
+    } catch (error) {
+      failureMessage = error?.message || "单点登录票据无效或已过期，请从工作台重新进入。";
+    } finally {
+      overlay.remove();
+    }
+    if (failureMessage) {
+      ssoFailed = true;
+      showToast(failureMessage, "error", 0);
+    }
   }
 
   let serverState = null;
@@ -1855,17 +1916,11 @@ export function initializeConsole() {
 
   }
 
-  const admin = createAdminController({
-    TOKEN,
-    showToast,
-    onStateUpdate: (state) => {
-      renderRuntimeState(state);
-      if (!dirty && !voiceDraftDirty && !voiceSelectionPending) hydrateForm(state);
-    },
-    onExitAdmin: ({ toWorkspace = true } = {}) => exitAdminPortal({ toWorkspace }),
-  });
+  // Admin 控制器在工作台单点登录换取完成后创建，确保拿到换取后的最新会话令牌。
+  let admin = null;
 
   function openAdminPortal() {
+    if (!admin) return;
     adminReturnTarget = !$("welcomePage").hidden ? "welcome" : "workspace";
     if (!isAdminRoute()) {
       try { history.pushState(null, "", location.pathname + "#admin"); } catch (_) {}
@@ -1874,7 +1929,7 @@ export function initializeConsole() {
   }
 
   function exitAdminPortal({ toWorkspace = true } = {}) {
-    admin.close();
+    admin?.close();
     if (location.hash === "#admin") {
       try { history.replaceState(null, "", location.pathname); } catch (_) {}
     } else if (location.pathname === "/admin" || location.pathname === "/admin/") {
@@ -1898,7 +1953,8 @@ export function initializeConsole() {
     try {
       res = await apiGet("/api/state");
     } catch (err) {
-      showToast(`无法连接到本地服务：${err.message}`, "error", 0);
+      // 单点登录失败时已给出明确原因(票据无效/工作台不可达)，不再叠加“无法连接”误导提示。
+      if (!ssoFailed) showToast(`无法连接到本地服务：${err.message}`, "error", 0);
       return;
     }
     try {
@@ -1916,5 +1972,21 @@ export function initializeConsole() {
     }
   }
 
-  return init();
+  async function start() {
+    // 启动最早期先消费工作台单点登录票据(无票据时立即返回)，再创建控制器并拉取初始状态；
+    // 换取期间过渡加载态已同步挂载，用户不会先看到欢迎登录页。
+    await bootstrapWorkbenchSso();
+    admin = createAdminController({
+      TOKEN,
+      showToast,
+      onStateUpdate: (state) => {
+        renderRuntimeState(state);
+        if (!dirty && !voiceDraftDirty && !voiceSelectionPending) hydrateForm(state);
+      },
+      onExitAdmin: ({ toWorkspace = true } = {}) => exitAdminPortal({ toWorkspace }),
+    });
+    return init();
+  }
+
+  return start();
 }

@@ -31,6 +31,43 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
     }
     return null
   }
+  /* ---- 工作台单点登录(2026-12-11)：门户点击「无人直播间」卡片取一次性 ticket(48 位 hex,60 秒)后
+     以 /ai-living/?ticket=… 跳入；本端持服务令牌调工作台内部接口校验并消费，再按现有登录同路签发
+     会话（见 POST /api/auth/sso 路由），不引入第二套会话存储。 ---- */
+  const exchangeWorkbenchTicket = async rawTicket => {
+    const ticket = String(rawTicket || '').trim()
+    if (!/^[0-9a-f]{48}$/.test(ticket)) return { status: 400, error: '缺少单点登录票据，请从工作台门户重新进入。' }
+    // 服务令牌与工作台地址按调用时读取：优先直播间专属令牌，回退全局 HR 服务令牌（与 MES/CRM/ERP 同款约定）
+    const origin = (process.env.WORKBENCH_ORIGIN || 'http://127.0.0.1:4170').replace(/\/+$/, '')
+    const serviceToken = String(process.env.LIVE_SSO_SERVICE_TOKEN || process.env.HR_SERVICE_TOKEN || '').trim()
+    if (!serviceToken) return { status: 500, error: '直播间未配置单点登录服务令牌(LIVE_SSO_SERVICE_TOKEN)，门户直通不可用。' }
+    let response
+    try {
+      response = await fetch(`${origin}/internal/api/sso/tickets/${encodeURIComponent(ticket)}`, {
+        headers: { Authorization: `Bearer ${serviceToken}` },
+        signal: AbortSignal.timeout(5000),
+      })
+    } catch { return { status: 502, error: '无法连接工作台校验登录票据，请稍后重试。' } }
+    // 404=票据无效/已过期/已消费，403=服务令牌错误：对外统一 401 口径，不区分细节（收敛探测面）
+    if (!response.ok) return { status: 401, error: '单点登录票据无效或已过期，请从工作台重新进入。' }
+    const payload = await response.json().catch(() => null)
+    const identity = payload?.user
+    if (!identity || typeof identity.id !== 'string' || typeof identity.name !== 'string') {
+      return { status: 401, error: '单点登录票据无效或已过期，请从工作台重新进入。' }
+    }
+    // 角色映射：直播间无多用户账号表，权限仅两档——控制台会话(live_assistant_token，普通用户层，
+    // 不能访问 /api/admin/*)与管理员会话(adminSessions，唯一账号即 /api/admin/login 的管理员)。
+    // workbench 'admin' → 管理员账号；'viewer'/未知角色 → 最低权限(仅控制台会话)。
+    const isAdmin = identity.role === 'admin'
+    const adminToken = isAdmin ? randomBytes(24).toString('base64url') : null
+    if (adminToken) adminSessions.set(adminToken, { username: controller.adminUsername(), expiresAt: Date.now() + 24 * 60 * 60 * 1000 })
+    return {
+      ok: true,
+      user: { id: identity.id, name: identity.name, role: isAdmin ? 'admin' : 'viewer' },
+      admin_token: adminToken,
+      username: isAdmin ? controller.adminUsername() : undefined,
+    }
+  }
   const broadcast = (name, data) => {
     const payload = `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
     for (const client of clients) {
@@ -45,9 +82,13 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
   }
   controller.on('state', state => broadcast('state', state)); controller.on('log', log => broadcast('log', log))
   const server = http.createServer(async (req, res) => {
-    const address = server.address(), hosts = new Set([`127.0.0.1:${address.port}`, `localhost:${address.port}`, `[::1]:${address.port}`])
+    const address = server.address()
+    // 工作台门户反代部署(nginx /ai-living/ → 本服务)时设 LIVE_TRUST_PROXY=1：信任反代传入的
+    // Host 头并放行与其同主机的 http/https Origin；缺省仍只允许回环 Host，行为不变。
+    const hosts = new Set([`127.0.0.1:${address.port}`, `localhost:${address.port}`, `[::1]:${address.port}`])
+    if (process.env.LIVE_TRUST_PROXY === '1' && typeof req.headers.host === 'string') hosts.add(req.headers.host)
     const origin = req.headers.origin
-    const allowedOrigin = !origin || [...hosts].some(h => origin === `http://${h}`) || (frontendOrigin && origin === frontendOrigin)
+    const allowedOrigin = !origin || [...hosts].some(h => origin === `http://${h}` || origin === `https://${h}`) || (frontendOrigin && origin === frontendOrigin)
     if (!hosts.has(req.headers.host) || !allowedOrigin) return json(res, 403, { ok: false, error: 'Host 或 Origin 不被允许。' })
     const url = new URL(req.url, `http://${req.headers.host}`)
     const cookie = /(?:^|;\s*)live_assistant_token=([^;]+)/.exec(req.headers.cookie || '')?.[1]
@@ -106,6 +147,24 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
         const heartbeat = setInterval(() => { if (!res.writableNeedDrain) res.write(': keepalive\n\n') }, 15000)
         req.on('close', () => { clearInterval(heartbeat); clients.delete(res); pendingStates.delete(res); detachAudio() }); return
       }
+      if (req.method === 'POST' && url.pathname === '/api/auth/sso') {
+        // 工作台单点登录：浏览器带着 ticket 首次进入时尚无本地会话，故本路由在常规令牌校验之前放行。
+        // 校验通过后与现有登录完全同路签发：控制台会话(同一全局 token + live_assistant_token cookie，
+        // 即正常打开控制台的签发路径)；workbench 'admin' 追加与 /api/admin/login 同一 adminSessions
+        // 存储、同一 24h 时长的管理员会话(live_admin_token cookie)。
+        const limit = 16 * 1024
+        if (Number(req.headers['content-length']) > limit) return json(res, 413, { ok: false, error: '请求体过大。' })
+        let size = 0; const parts = []
+        for await (const chunk of req) { size += chunk.length; if (size > limit) { json(res, 413, { ok: false, error: '请求体过大。' }); return } parts.push(chunk) }
+        let body
+        try { body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') } catch { return json(res, 400, { ok: false, error: '请求 JSON 格式不正确。' }) }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { ok: false, error: '请求体必须是 JSON 对象。' })
+        const result = await exchangeWorkbenchTicket(body.ticket)
+        if (!result.ok) return json(res, result.status, { ok: false, error: result.error })
+        const cookies = [`live_assistant_token=${token}; HttpOnly; SameSite=Strict; Path=/`]
+        if (result.admin_token) cookies.push(`live_admin_token=${result.admin_token}; HttpOnly; SameSite=Strict; Path=/`)
+        return json(res, 200, { ok: true, user: result.user, token, ...(result.admin_token ? { admin_token: result.admin_token, username: result.username } : {}) }, { 'Set-Cookie': cookies })
+      }
       if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
         if (!authorized || !equals(header, token)) return json(res, 403, { ok: false, error: '缺少安全令牌，请刷新页面。' })
         const limit = ['/api/upload-audio', '/api/knowledge/upload'].includes(url.pathname) ? 16 * 1024 * 1024 : 512 * 1024
@@ -158,13 +217,18 @@ export async function createAssistantServer({ controller, port = 8765, host = '1
       if (req.method !== 'GET') return json(res, 405, { ok: false, error: '不支持的请求方法。' })
       if (url.pathname.startsWith('/api/')) return json(res, 404, { ok: false, error: '接口不存在。' })
       const isIndex = ['/', '/index.html', '/admin', '/admin/'].includes(url.pathname)
-      if (isIndex && !authorized && !equals(url.searchParams.get('token'), token)) return json(res, 403, { ok: false, error: '请从直播助理启动入口打开控制台。' })
+      // 工作台单点登录跳转形如 /ai-living/?ticket=<48位hex>(反代剥前缀后即 /?ticket=…)。
+      // 无本地会话时放行外壳页但不注入令牌、不下发 cookie——伪造 ticket 只能拿到空壳页，
+      // 真正的会话必须由前端 POST /api/auth/sso 经工作台校验换取。
+      const grantConsole = authorized || equals(url.searchParams.get('token'), token)
+      const ticketShaped = /^[0-9a-f]{48}$/.test(url.searchParams.get('ticket') || '')
+      if (isIndex && !grantConsole && !ticketShaped) return json(res, 403, { ok: false, error: '请从直播助理启动入口打开控制台。' })
       const file = resolve(frontendDist, isIndex ? 'index.html' : '.' + decodeURIComponent(url.pathname))
       if (!file.startsWith(resolve(frontendDist) + sep)) return json(res, 404, { ok: false, error: '文件不存在。' })
       let data
       try { data = await readFile(file) } catch { return json(res, 404, { ok: false, error: isIndex ? '请先在项目根目录运行 npm run build。' : '文件不存在。' }) }
-      if (isIndex) data = Buffer.from(data.toString('utf8').replace('</head>', `<script>window.__ASSISTANT_TOKEN__=${JSON.stringify(token)}</script></head>`))
-      res.writeHead(200, { 'Content-Type': contentTypes[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(isIndex ? { 'Set-Cookie': `live_assistant_token=${token}; HttpOnly; SameSite=Strict; Path=/` } : {}) }); res.end(data)
+      if (isIndex && grantConsole) data = Buffer.from(data.toString('utf8').replace('</head>', `<script>window.__ASSISTANT_TOKEN__=${JSON.stringify(token)}</script></head>`))
+      res.writeHead(200, { 'Content-Type': contentTypes[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(isIndex && grantConsole ? { 'Set-Cookie': `live_assistant_token=${token}; HttpOnly; SameSite=Strict; Path=/` } : {}) }); res.end(data)
     } catch (error) { if (!res.headersSent) json(res, error.name === 'AbortError' ? 409 : 400, { ok: false, error: error.name === 'AbortError' ? '操作已取消。' : error.message }) }
   })
   server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)) })

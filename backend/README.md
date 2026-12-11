@@ -8,6 +8,8 @@ Node.js 22.13+，使用原生 HTTP、SSE、fetch 和 AbortController。业务、
 
 在项目根目录运行 `npm start` 启动服务；默认 `127.0.0.1:8765`，服务输出带随机令牌的控制台地址。`PORT` 可调整生产端口。服务只监听本机，POST 要求 `X-Assistant-Token`，保留 Host、Origin 校验和 SSE 身份校验。
 
+工作台单点登录：`POST /api/auth/sso`（`{ticket}`，免 `X-Assistant-Token`）持服务令牌调工作台 `GET {WORKBENCH_ORIGIN}/internal/api/sso/tickets/{ticket}` 校验一次性票据（5 秒超时），通过后按现有登录同路签发控制台会话；工作台 `admin` 角色追加与 `/api/admin/login` 同一 `adminSessions` 存储的 24 小时管理员会话，`viewer` 及未知角色仅控制台会话。环境变量：`WORKBENCH_ORIGIN`（默认 `http://127.0.0.1:4170`）、`LIVE_SSO_SERVICE_TOKEN`（回退 `HR_SERVICE_TOKEN`）、`LIVE_TRUST_PROXY=1`（反代部署时信任反代 Host 头）。详见根目录 README「工作台单点登录」。
+
 Windows 配置存放于 `%LOCALAPPDATA%\LiveSalesAssistant\config.json`，API Key 继续使用当前账户的 DPAPI。Linux 配置默认存放于 `~/LiveSalesAssistant/config.json`，API Key 使用 AES-256-GCM 加密，本机随机密钥保存在同一目录的 `credentials.key`（权限 `0600`），备份恢复时须配套保留。DPAPI 密钥不能在 Linux 解密，跨系统迁移后需重新填写 API Key。`LIVE_ASSISTANT_DATA` 可覆盖数据目录。旧选区和坐标不再参与运行；专用抖音会话保存在数据目录的 `room-browser-profile/`，不复制日常浏览器会话。
 
 `POST /api/douyin/logout` 会取消任务、关闭专用浏览器、删除 `room-browser-profile/` 并清空当前房间链接，保留商品、知识库、模型和音色配置。清除访问者的浏览记录不会清除部署服务器上的抖音会话。当前直播页明确要求登录时会清除旧账号状态；登录页采用被动账号识别，可见浏览器交由用户操作，评论扫描只在电脑端直播页运行。
